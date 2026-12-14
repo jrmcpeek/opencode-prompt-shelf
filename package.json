@@ -1,0 +1,26 @@
+{
+  "name": "opencode-prompt-shelf",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Insert editable Markdown prompts into OpenCode Desktop.",
+  "type": "module",
+  "exports": {
+    "./gui-experimental": "./dist/gui-experimental.cjs"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "dev": "vite build --configLoader runner --watch",
+    "build": "tsc --noEmit && vite build --configLoader runner",
+    "test": "npm run build && node --test"
+  },
+  "devDependencies": {
+    "@opencode/plugin": "2.5.1",
+    "effect": "4.1.0",
+    "solid-js": "^1.9.0",
+    "typescript": "~5.9.3",
+    "vite": "^7.0.0",
+    "vite-plugin-solid": "^2.11.0"
+  }
+}
