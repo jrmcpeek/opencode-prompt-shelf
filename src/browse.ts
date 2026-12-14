@@ -12,7 +12,7 @@ export function browserControls(actions: Actions, edit: (prompt?: Template) => v
   const header = document.createElement("header")
   const search = document.createElement("input")
   search.type = "search"
-  search.placeholder = "Search prompts…"
+  search.placeholder = "Search titles and text…"
   search.setAttribute("aria-label", "Search prompts")
   header.append(search, button("+ New prompt", () => edit()))
 
@@ -60,11 +60,17 @@ export function browserControls(actions: Actions, edit: (prompt?: Template) => v
     dragged = undefined
   }
 
-  function move(from: number, to: number) {
+  async function move(from: number, to: number) {
     if (from === to || to < 0 || to >= visible.length) return
     const order = visible.slice()
     order.splice(to, 0, ...order.splice(from, 1))
-    actions.reorder(order)
+    try {
+      await actions.reorder(order)
+    } catch {
+      render()
+      hint.textContent = "Could not save the order. Reopen the shelf and try again."
+      return
+    }
     render()
     rail.children[to]?.querySelector("button")?.focus({ preventScroll: true })
   }
@@ -122,16 +128,29 @@ export function browserControls(actions: Actions, edit: (prompt?: Template) => v
     event.stopPropagation()
     const { from, to } = locate(event.clientX, event.clientY)
     endDrag()
-    move(from, to)
+    return move(from, to)
   }
 
   function card(prompt: Template, index: number) {
     const item = document.createElement("article")
-    const insert = button(prompt.label, () => {
+    const insert = button(prompt.label, async () => {
       dismiss()
+      const route = actions.route()
+      if (insert.disabled) return
+      insert.disabled = true
+      try {
+        await actions.refresh()
+      } catch {
+        hint.textContent = "Could not reload prompts. Reopen the shelf."
+        return
+      } finally {
+        insert.disabled = false
+      }
+      if (actions.route() !== route || insert.isConnected === false) return
       const latest = actions.prompts().find(item => item.id === prompt.id)
       if (!latest || latest.text !== prompt.text || latest.label !== prompt.label) {
         render()
+        hint.textContent = "This prompt changed elsewhere. Choose again."
         return
       }
       close()

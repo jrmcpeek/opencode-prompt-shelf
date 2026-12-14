@@ -2,13 +2,17 @@ import { createRenderEffect } from "solid-js"
 import { browserControls, button } from "./browse"
 import styles from "./shelf.css?inline"
 
-export type Template = { id: string; label: string; text: string }
+import type { Template } from "./library.js"
+export type { Template }
 export type Actions = {
+  saving?: Promise<void>
+  route(): string
   pending?: { original?: Template; label: string; text: string }
+  refresh(): Promise<void>
   prompts(): readonly Template[]
-  remove(id: string): void
-  save(prompt: Template): void
-  reorder(ids: string[]): void
+  remove(id: string): Promise<void>
+  save(prompt: Template): Promise<void>
+  reorder(ids: string[]): Promise<void> | undefined
   pick(text: string): void
 }
 
@@ -54,21 +58,32 @@ export function panel(actions: Actions, close: () => void) {
     body.setAttribute("aria-label", "Prompt text")
     body.value = pending.text
     body.oninput = () => { pending.text = body.value }
+    async function persist(write: () => Promise<void>) {
+      if (actions.saving || actions.pending !== pending) return false
+      shelf.inert = true
+      try {
+        actions.saving = write()
+        await actions.saving
+        if (actions.pending !== pending) return false
+        browse()
+        return true
+      } catch {
+        hint.textContent = "Could not save. Your edits are still here. Check for library changes or a leftover library.json.tmp."
+        return false
+      } finally {
+        shelf.inert = false
+        actions.saving = undefined
+      }
+    }
     const footer = document.createElement("footer")
     if (original) {
       const remove = button("Delete", () => {
-        const confirm = button("Confirm delete", () => {
+        const confirm = button("Confirm delete", async () => {
           if (!unchanged(original)) {
             hint.textContent = "Prompt changed elsewhere. Reopen it before deleting."
             return
           }
-          try {
-            actions.remove(original.id)
-          } catch {
-            hint.textContent = "Could not delete the prompt."
-            return
-          }
-          browse()
+          await persist(() => actions.remove(original.id))
         })
         confirm.dataset.danger = ""
         const keep = button("Keep prompt", () => edit(original))
@@ -79,7 +94,7 @@ export function panel(actions: Actions, close: () => void) {
       remove.dataset.danger = ""
       footer.append(remove)
     }
-    const save = button("Save prompt", () => {
+    const save = button("Save prompt", async () => {
       const label = name.value.trim()
       if (!label || !body.value.trim()) {
         hint.textContent = "Enter a title and prompt text."
@@ -97,13 +112,8 @@ export function panel(actions: Actions, close: () => void) {
         hint.textContent = "This prompt changed elsewhere. Copy your edits and reopen it."
         return
       }
-      try {
-        actions.save({ id: original?.id ?? crypto.randomUUID(), label, text: body.value })
-      } catch {
-        hint.textContent = "Could not save. Your edits are still here."
-        return
-      }
-      browse()
+      const prompt = { id: original?.id ?? crypto.randomUUID(), label, text: body.value }
+      if (!await persist(() => actions.save(prompt))) return
       hint.textContent = "Saved “" + label + "”"
     })
     save.dataset.primary = ""
@@ -114,8 +124,13 @@ export function panel(actions: Actions, close: () => void) {
     name.focus()
   }
 
-  if (actions.pending) edit(actions.pending.original)
-  else browse()
+  shelf.textContent = "Loading prompts…"
+  void Promise.resolve(actions.saving).catch(() => {}).then(actions.refresh).then(() => {
+    if (actions.pending) edit(actions.pending.original)
+    else browse()
+  }, () => {
+    shelf.textContent = "Could not read the prompt library. Check the file and reopen the shelf."
+  })
   return shelf
 }
 

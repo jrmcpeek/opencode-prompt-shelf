@@ -1,17 +1,20 @@
 # Prompt Shelf
 
-Insert a Markdown template into an OpenCode Desktop draft. Edit the URL or change the instructions for this run, then send the draft yourself. Prompt Shelf never submits messages.
+Insert a Markdown template into a draft in OpenCode Desktop or the TUI. Edit the URL or change the instructions for this run, then send the draft yourself. Prompt Shelf never submits messages.
 
 ## Try it locally
 
-Use OpenCode Desktop 2.5.1 and Node.js 22.12+ with npm. From the repository root run
+Use OpenCode 2.5.1 and Node.js 22.12+ with npm. From the repository root run
 
 ```sh
 npm ci
 npm test
 ```
 
-This builds the Desktop bundle and tests its actions with a simulated composer. Add the absolute repository directory to the existing `plugins` array in your global `~/.config/opencode/opencode.json` or `opencode.jsonc`. For example, on Windows use forward slashes.
+This builds both plugins and runs the tests. Under `~/.config/opencode/`, add the absolute repository directory to the existing `plugins` array in the appropriate file. Keep other entries and use forward slashes on Windows.
+
+- **Desktop and local TUI** share the entry in `opencode.jsonc` or `opencode.json`.
+- **TUI only** can use `cli.json` to load the plugin directly.
 
 ```json
 {
@@ -23,7 +26,7 @@ Restart Desktop and check **Settings → Extensions → Plugins**. In a new or e
 
 To disable the shelf, switch the plugin off in Settings. To uninstall it, remove its directory from the list.
 
-## Customize the library
+## Desktop
 
 Choose **+ New prompt**, enter a title and prompt text, and choose **Save prompt**. Select **Edit** beside a title to rename it or change the saved text. Closing the shelf keeps unfinished edits in the current window until you save, cancel, or reload the plugin.
 
@@ -34,8 +37,20 @@ Search matches titles and prompt text. Drag a title and drop at the blue inserti
 To delete a prompt, choose **Edit → Delete → Confirm delete**. Choose **Keep prompt** to return to the editor.
 Changing a URL or rewriting the draft leaves the saved prompt alone. The plugin inserts Markdown literally, including placeholders.
 
-OpenCode Desktop stores saved prompts in the plugin’s global store on this device. All projects share the library. No build or restart is needed to add or edit prompts. The three Markdown files in the repository supply the initial examples.
+## TUI
+
+Focus a chat draft and press **F6**. If you upgraded from a Desktop-only build and F6 does nothing, restart the background service with `opencode service restart` and reopen the TUI. Restarting the service briefly disconnects other clients. Search by title and press Enter to insert the prompt at the cursor. Escape cancels the picker.
+
+**+ New prompt** starts with the current draft as the suggested text. Check the text before saving it to your shared library. **Manage prompts** lets you edit a prompt, replace its text with the draft, move it to the top or delete it. If a save fails after you enter text, press F6 to recover it as a new prompt before closing the TUI.
+
+## Shared storage
+
+A new installation starts empty. The example Markdown files under `test/fixtures` are for tests only. Open Desktop once to import an existing v0.1.0 library, including any saved examples. The original Desktop store stays intact as a backup. Existing TUI prompts with matching titles receive a numbered suffix during import.
+
+Both clients share one local plaintext file across projects. The default is `~/.config/opencode/prompt-shelf/library.json`. If set, `OPENCODE_CONFIG_DIR` replaces the OpenCode config directory and takes precedence over `XDG_CONFIG_HOME/opencode`. Use the same config directory in both clients. Reopen the picker to see changes. No rebuild is required.
+
+If both clients save at once, a stale write is rejected. Copy your edits before reopening the prompt. If saves keep failing after an interruption, close all OpenCode clients, back up the entire prompt-shelf directory and inspect both `library.json` and `library.json.tmp`. Move the temporary file aside only after confirming no writer is running. The last successful save remains in `library.json`. If it is missing or damaged, recover a valid copy from the backup before restarting.
 
 ## Compatibility
 
-The [Desktop GUI API](https://opencode.ai/docs/build/plugins/gui/) is experimental. The new-chat button follows the top left of the composer. Existing chats use the native button, which follows the background activity alignment setting. Home and new drafts have no SDK composer in 2.5.1. The new-chat picker uses the visible chat editor directly and appends when the caret is unavailable. It skips shell mode, disabled editors and ambiguous targets. Changes to the editor markup may break this fallback. Subagent sessions have no composer pill. This prototype has no TUI entry point.
+The [Desktop GUI API](https://opencode.ai/docs/build/plugins/gui/) is experimental. The new-chat button follows the top left of the composer. Existing chats use the native button, which follows the background activity alignment setting. Home and new drafts have no SDK composer in 2.5.1. The new-chat picker uses the visible chat editor directly and appends when the caret is unavailable. It skips shell mode, disabled editors and ambiguous targets. Changes to the editor markup may break this fallback. Subagent sessions have no composer pill. The TUI checks the focused editor’s OpenCode prompt traits before inserting. Changes to those traits may require an update.
