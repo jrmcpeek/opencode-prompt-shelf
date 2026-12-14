@@ -1,62 +1,113 @@
 # Prompt Shelf
 
-Insert a Markdown template into a draft in OpenCode Desktop or the TUI. Edit the URL or change the instructions for this run, then send the draft yourself. Prompt Shelf never submits messages.
+Save prompts you use often and insert an editable copy into OpenCode Desktop or the terminal UI (TUI). **F6** opens the same local library in either client. Prompt Shelf never sends a message.
 
-## Try it locally
+<img src="docs/screenshots/desktop-shelf.png" width="636" alt="Desktop shelf with eight saved prompts, including reviewing a merge request, explaining a failing build and drafting release notes.">
 
-Use OpenCode 2.5.1. Building and testing locally requires Node.js 26.4+ with npm for the OpenTUI test renderer. From the repository root run
+A new library starts empty. To try it, save this as **Review a merge request**.
 
-```sh
-npm ci
-npm test
-```
+> Review the changes at `<URL>`. Focus on regressions and missing tests. For each finding, include the file, the trigger and the consequence.
 
-This builds both plugins and runs the tests. Under `~/.config/opencode/`, add the absolute repository directory to the existing `plugins` array in the appropriate file. Keep other entries and use forward slashes on Windows.
+Next time, press **F6**, type `review` and press **Enter**. Replace `<URL>` in the draft. Add a one-off instruction like “Check the database migration first” and send when ready. The saved prompt stays the same. Markdown and placeholders are inserted literally.
 
-- **Desktop and local TUI** share the entry in `opencode.jsonc` or `opencode.json`.
-- **TUI only** can use `cli.json` to load the plugin directly.
+## Install from a checkout
 
-```json
-{
-  "plugins": ["C:/path/to/opencode-prompt-shelf"]
-}
-```
+Prompt Shelf is private and has not been published to npm. These instructions use a local checkout. Tested with **OpenCode 2.5.1 on Windows**.
 
-Restart Desktop and check **Settings → Extensions → Plugins**. In a new or existing chat, press **F6** or click **Prompt Shelf** above the composer. You can also search for **Prompt Shelf** in the command palette. Replace any literal `<URL>` in the draft. The host inserts text at the last cursor position or appends it when there is no cursor. A selection is not replaced.
+1. From the repository root, build with Node.js 26.4 or newer and npm.
 
-To disable the shelf, switch the plugin off in Settings. To uninstall it, remove its directory from the list.
+   ```sh
+   npm ci
+   npm run build
+   ```
 
-## Desktop
+2. Add the absolute path to the repository directory to the existing `plugins` array in `~/.config/opencode/opencode.jsonc` or `opencode.json`. Keep any other entries. Use forward slashes on Windows.
 
-Type to search, then press **Enter** to insert the first match. Press **Down** to focus the first match and **Tab** to move through the controls. To change F6, find **Open Prompt Shelf** in **Settings → Shortcuts**.
+   ```json
+   {
+     "plugins": ["C:/path/to/opencode-prompt-shelf"]
+   }
+   ```
 
-Choose **+ New prompt**, enter a title and prompt text, and choose **Save prompt**. Select **Edit** beside a title to rename it or change the saved text. Closing the shelf keeps unfinished edits in the current window until you save, cancel, or reload the plugin.
+   Desktop and the local TUI share this entry. For a TUI-only installation, put the entry in `~/.config/opencode/cli.json` instead.
 
-Click a title to insert a copy. Hover over a title to preview the full prompt immediately. With a title focused, F2 opens the preview and Escape dismisses it.
+3. Restart OpenCode, focus a chat draft and press **F6**. Choose **+ New prompt** to save your first prompt.
 
-Search matches titles and prompt text. Drag a title and drop at the blue insertion line. The position indicator shows the destination before you release. Gaps and the empty end of the grid accept drops. The shelf saves the new order automatically. You can also focus a title and use Alt+Left or Alt+Right. When filtering, hidden prompts keep their positions.
+Keep the checkout in place. You can add, edit and delete prompts without rebuilding.
 
-To delete a prompt, choose **Edit → Delete → Confirm delete**. Choose **Keep prompt** to return to the editor.
-Changing a URL or rewriting the draft leaves the saved prompt alone. The plugin inserts Markdown literally, including placeholders.
+## Using Prompt Shelf
 
-## TUI
+| Action | Desktop | TUI |
+| --- | --- | --- |
+| Open the shelf | F6 or click Prompt Shelf | F6 |
+| Search | Type part of the title or body | Type part of the title |
+| Choose a prompt | Down to the first match, then Tab through controls | Up and Down |
+| Preview | Hover or focus a title and press F2 | F2 on a highlighted title |
+| Insert a copy | Enter in search for the first match, or click a title | Enter in the picker or preview |
+| Leave preview | Escape | F2 returns to the list, Escape closes the shelf |
 
-Focus a chat draft and press **F6**. Search by title and use the arrow keys to highlight a prompt. Press **Enter** to insert it or **F2** to preview the full text.
+### Desktop
 
-In preview, use the arrow keys or Page Up and Page Down to scroll. **Enter** inserts the prompt, **F2** returns to the list with the same prompt highlighted and **Escape** closes without inserting. Clear any selection in the draft before inserting.
+Click **Prompt Shelf** above the composer in a new or existing chat. You can also run **Open Prompt Shelf** from the command palette or change F6 in **Settings → Shortcuts**. The host inserts at the last cursor position or appends when no cursor is available.
 
-If you upgraded from a Desktop-only build and F6 does nothing, restart the background service with `opencode service restart` and reopen the TUI. Restarting the service briefly disconnects other clients.
+Search for `review` and hover over **Review a merge request** to read it before inserting it.
 
-**+ New prompt** starts with the current draft as the suggested text. Check the text before saving it to your shared library. **Manage prompts** lets you edit a prompt, replace its text with the draft, move it to the top or delete it. If a save fails after you enter text, press F6 to recover it as a new prompt before closing the TUI.
+<img src="docs/screenshots/desktop-preview.png" width="636" alt="Desktop search results for review with the merge request prompt previewed above two matching titles.">
 
-## Shared storage
+Choose **+ New prompt** or **Edit** beside a title. Enter a title and text, then choose **Save prompt**. Closing the shelf preserves unfinished edits in that window until you save, cancel or reload the plugin.
 
-A new installation starts empty. The example Markdown files under `test/fixtures` are for tests only. Open Desktop once to import an existing v0.1.0 library, including any saved examples. The original Desktop store stays intact as a backup. Existing TUI prompts with matching titles receive a numbered suffix during import.
+<img src="docs/screenshots/desktop-editor.png" width="636" alt="Editing the saved Implement an issue prompt with instructions to trace the affected code, make the change and test it.">
 
-Both clients share one local plaintext file across projects. The default is `~/.config/opencode/prompt-shelf/library.json`. If set, `OPENCODE_CONFIG_DIR` replaces the OpenCode config directory and takes precedence over `XDG_CONFIG_HOME/opencode`. Use the same config directory in both clients. Reopen the picker to see changes. No rebuild is required.
+- **Reorder** — Drag a title to the blue line or focus it and press **Alt+Left** or **Alt+Right**. Changes save automatically. When filtering, hidden prompts keep their positions.
+- **Delete** — Choose **Edit → Delete → Confirm delete**. **Keep prompt** returns to the editor.
 
-If both clients save at once, a stale write is rejected. Copy your edits before reopening the prompt. If saves keep failing after an interruption, close all OpenCode clients, back up the entire prompt-shelf directory and inspect both `library.json` and `library.json.tmp`. Move the temporary file aside only after confirming no writer is running. The last successful save remains in `library.json`. If it is missing or damaged, recover a valid copy from the backup before restarting.
+### TUI
 
-## Compatibility
+Clear any selected draft text and press **F6**. Highlight a title and press **Enter** to insert it or **F2** to read it first.
 
-The [Desktop GUI API](https://opencode.ai/docs/build/plugins/gui/) is experimental. The new-chat button follows the top left of the composer. Existing chats use the native button, which follows the background activity alignment setting. Home and new drafts have no SDK composer in 2.5.1. The new-chat picker uses the visible chat editor directly and appends when the caret is unavailable. It skips shell mode, disabled editors and ambiguous targets. Changes to the editor markup may break this fallback. Subagent sessions have no composer pill. The TUI checks the focused editor’s OpenCode prompt traits before inserting. Changes to those traits may require an update.
+<img src="docs/screenshots/tui-picker.png" width="562" alt="Terminal picker with Review a merge request highlighted and actions to create or manage prompts.">
+
+In preview, use the arrow keys or **Page Up** and **Page Down** to scroll. **F2** returns to the list with the same prompt highlighted.
+
+<img src="docs/screenshots/tui-preview.png" width="562" alt="Terminal preview of the merge request prompt with keys to scroll, go back, insert or close.">
+
+- **+ New prompt** preloads the current draft. Review it before saving it across projects.
+- **Manage prompts** lets you edit a prompt, replace its text with the draft, move it to the top or delete it.
+- If a save fails after you enter text, press **F6** and choose **Recover unsaved prompt as new** before closing the TUI.
+
+## Storage and privacy
+
+Both clients share one **plaintext** file across projects. Avoid saving credentials or other secrets. Reopen the shelf to see changes from the other client.
+
+| Configuration | Library file |
+| --- | --- |
+| Default | `~/.config/opencode/prompt-shelf/library.json` |
+| `XDG_CONFIG_HOME` set | `$XDG_CONFIG_HOME/opencode/prompt-shelf/library.json` |
+| `OPENCODE_CONFIG_DIR` set (highest priority) | `$OPENCODE_CONFIG_DIR/prompt-shelf/library.json` |
+
+Back up `library.json` to preserve your prompts and their order. To uninstall, remove the plugin entry from the configuration and restart OpenCode. Your library stays on disk. Switching off the plugin in **Settings → Extensions → Plugins** disables only the Desktop UI.
+
+## Troubleshooting
+
+**F6 does nothing.** Focus a writable chat draft. On Desktop, check **Settings → Extensions → Plugins**. If you upgraded from a Desktop-only build, restart the background service with `opencode service restart` and reopen the TUI. This briefly disconnects other clients.
+
+**The two libraries look different.** Check that both clients run on the same machine and use the same config directory. The library is local to each device.
+
+**A save fails.** If another client changed the library, copy your edits before reopening the prompt. If saves keep failing after an interruption, close all OpenCode clients, back up the entire `prompt-shelf` directory and inspect both `library.json` and `library.json.tmp`. Move the temporary file aside only after confirming no writer is running. The last successful save remains in `library.json`. If it is missing or damaged, recover a valid copy before restarting.
+
+### Compatibility
+
+The [Desktop GUI API](https://opencode.ai/docs/build/plugins/gui/) is experimental. OpenCode 2.5.1 exposes no SDK composer on Home or in a new draft, so Prompt Shelf uses the visible chat editor there. It skips shell mode, disabled editors and ambiguous targets. Subagent sessions have no composer button. Changes to Desktop markup or the TUI’s focused editor traits can affect shortcuts and insertion.
+
+## Development
+
+Use Node.js 26.4+ for the OpenTUI test renderer. From the repository root, run `npm ci` and then `npm test`. CI runs the same checks on Windows and Linux.
+
+- `npm run dev` watches the Desktop bundle. Use `npm run build` to rebuild both clients.
+- `npm run check:package` packs into a temporary directory and verifies both OpenCode exports and the exact file list. The check removes its temporary archive.
+- `npm test` runs the package check and the regression suite.
+- `npm pack` builds both clients through `prepack` and writes a local tarball. Only the compiled plugins, shared library code, README, license and package metadata belong in the archive.
+
+## License
+
+[MIT](LICENSE)

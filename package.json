@@ -2,19 +2,43 @@
   "name": "opencode-prompt-shelf",
   "version": "0.3.0",
   "private": true,
-  "description": "Reusable editable prompts for OpenCode Desktop and TUI.",
+  "description": "Save, search, preview and insert reusable prompts into editable drafts in OpenCode Desktop and TUI.",
+  "license": "MIT",
+  "author": "Jamie McPeek",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jrmcpeek/opencode-prompt-shelf.git"
+  },
+  "homepage": "https://github.com/jrmcpeek/opencode-prompt-shelf#readme",
+  "bugs": {
+    "url": "https://github.com/jrmcpeek/opencode-prompt-shelf/issues"
+  },
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "opencode-desktop",
+    "opencode-tui",
+    "prompt-manager",
+    "prompt-library",
+    "prompt-templates",
+    "snippets"
+  ],
   "type": "module",
   "exports": {
     "./gui-experimental": "./dist/gui-experimental.cjs",
     "./tui": "./dist/tui.js"
   },
   "files": [
-    "dist"
+    "dist/gui-experimental.cjs",
+    "dist/tui.js",
+    "dist/library.js"
   ],
   "scripts": {
     "dev": "vite build --configLoader runner --watch",
     "build": "tsc --noEmit && tsc -p tsconfig.tui.json && vite build --configLoader runner",
-    "test": "npm run build && node --test"
+    "prepack": "npm run build",
+    "check:package": "node scripts/check-package.mjs",
+    "test": "npm run check:package && node --test"
   },
   "devDependencies": {
     "@opencode/plugin": "2.5.1",
