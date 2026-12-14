@@ -1,7 +1,6 @@
 {
   "name": "opencode-prompt-shelf",
   "version": "0.3.0",
-  "private": true,
   "description": "Save, search, preview and insert reusable prompts into editable drafts in OpenCode Desktop and TUI.",
   "license": "MIT",
   "author": "Jamie McPeek",
