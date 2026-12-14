@@ -8,6 +8,8 @@ import { runInNewContext } from "node:vm"
 import * as gui from "@opencode/plugin/gui"
 import { Schema } from "effect"
 import { readLibrary, saveLibrary } from "../dist/library.js"
+import { TextareaRenderable } from "@opentui/core"
+import { createTestRenderer } from "@opentui/core/testing"
 import tui from "../dist/tui.js"
 
 function desktop(t) {
@@ -29,9 +31,9 @@ function desktop(t) {
   return { ...api, file: join(dir, "prompt-shelf", "library.json") }
 }
 
-function terminal() {
+function terminal(host = {}) {
   let command
-  const field = {
+  const field = host.field ?? {
     traits: { owner: "opencode", role: "prompt" },
     plainText: "Prefix ",
     insertText(text) { this.plainText += text },
@@ -44,17 +46,19 @@ function terminal() {
   }
   tui.setup({
     keymap: { layer: layer => { command = layer().commands[0] } },
-    renderer: { currentFocusedRenderable: field },
+    renderer: host.renderer ?? { currentFocusedRenderable: field },
+    theme: { surface: () => ({ text: {} }) },
     ui: {
-      dialog: { select: next, confirm: next, prompt: next },
+      dialog: { ...host.dialog, select: next, confirm: next, prompt: next },
       toast: { show: item => messages.push(item.message) },
     },
   })
+
   assert.equal(command.bind, "f6")
   return { field, messages, async run(...answers) {
     replies.push(...answers)
     await command.run()
-    assert.equal(replies.length, 0)
+    assert.equal(replies.length, 0, messages.join(", "))
   } }
 }
 
@@ -126,4 +130,71 @@ test("failed TUI edits can be recovered as a new prompt without overwriting", as
   await cli.run("new", "Another", ({ value }) => value)
   assert.equal(app.load([]).prompts[0].text, "Unsaved")
   assert.deepEqual(readLibrary().prompts[1], item)
+})
+
+test("F2 previews and scrolls literal text, returns to the selection and inserts only on Enter", async t => {
+  const app = desktop(t)
+  const text = "**Review** <URL>\n" + "more text\n".repeat(40) + "Last line"
+  app.load([{ ...item, text }])
+  const screen = await createTestRenderer({ width: 60, height: 18 })
+  t.after(() => screen.dispose())
+  let box, close
+  const { renderer } = screen
+  const field = new TextareaRenderable(renderer, { height: 1 })
+
+  renderer.root.add(field)
+  field.focus()
+  field.insertText("Prefix ")
+  Object.assign(field.traits, { owner: "opencode", role: "prompt" })
+  const dialog = {
+    show(render, onClose) {
+      close = onClose
+      box = render()
+      screen.renderer.root.add(box)
+    },
+    set() {},
+    clear() {
+      box.destroyRecursively()
+      field.focus()
+      close()
+    },
+  }
+  const cli = terminal({ renderer, dialog, field })
+  function peek({ actions }) {
+    assert.equal(actions[0].bind, "f2")
+    actions[0].onTrigger("insert:one")
+  }
+  const first = cli.run(peek, ({ current }) => { assert.equal(current, "insert:one") })
+  await screen.flush()
+  assert.match(screen.captureCharFrame(), /\*\*Review\*\* <URL>/)
+  assert.doesNotMatch(screen.captureCharFrame(), /Last line/)
+  screen.mockInput.pressKey("END")
+  await screen.flush()
+  assert.match(screen.captureCharFrame(), /Last line/)
+  screen.mockInput.pressKey("F2")
+  await first
+  dialog.clear()
+  assert.equal(cli.field.plainText, "Prefix ")
+  const blocked = cli.run(peek)
+  await screen.flush()
+  field.hasSelection = () => true
+  screen.mockInput.pressEnter()
+  await blocked
+  assert.equal(field.plainText, "Prefix ")
+  assert.match(cli.messages.pop(), /cursor/)
+  delete field.hasSelection
+  const second = cli.run(peek)
+  await screen.flush()
+  screen.mockInput.pressEnter()
+  await second
+  assert.equal(cli.field.plainText, "Prefix " + text)
+})
+
+test("TUI protects selected draft text on direct insertion", async t => {
+  desktop(t).load([item])
+  const cli = terminal()
+  cli.field.hasSelection = () => true
+  await cli.run("insert:one")
+  assert.equal(cli.field.plainText, "Prefix ")
+  assert.match(cli.messages.pop(), /cursor/)
 })

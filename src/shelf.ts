@@ -127,7 +127,10 @@ export function panel(actions: Actions, close: () => void) {
   shelf.textContent = "Loading prompts…"
   void Promise.resolve(actions.saving).catch(() => {}).then(actions.refresh).then(() => {
     if (actions.pending) edit(actions.pending.original)
-    else browse()
+    else {
+      browse()
+      if (shelf.isConnected) shelf.querySelector<HTMLInputElement>('input[type="search"]')?.focus()
+    }
   }, () => {
     shelf.textContent = "Could not read the prompt library. Check the file and reopen the shelf."
   })
@@ -187,7 +190,11 @@ export function draftShelf(actions: Actions, visible: () => boolean) {
   menu.setAttribute("aria-label", "Prompt Shelf")
   trigger.popoverTargetElement = menu
   menu.onbeforetoggle = event => {
-    if (event.newState !== "open") return
+    if (event.newState !== "open") {
+      // Detach cards so a pending library read cannot insert after dismissal.
+      menu.replaceChildren()
+      return
+    }
     // Reserve space for the preview before hovering so the menu stays above the trigger.
     const top = trigger.getBoundingClientRect().top
     menu.style.setProperty("--shelf-rail-limit", Math.max(80, top - 190) + "px")

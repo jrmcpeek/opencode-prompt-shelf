@@ -42,7 +42,7 @@ function load(saved = { prompts: examples }, document = {}) {
   const commands = []
   let rerun
   const sdk = { ...gui, createKeyed(read, run) {
-    rerun = () => { commands.length = 0; run(read()) }
+    rerun = () => { commands.splice(1); run(read()) }
     rerun()
   } }
   document.createElement = element
@@ -75,6 +75,7 @@ function load(saved = { prompts: examples }, document = {}) {
   let slot, pill, screen
   plugin.setup({
     stores: { library },
+    toast: { show() {} },
     id: "opencode-prompt-shelf", main: () => library,
     router: { path: () => "/", routing: () => false },
     screen: { current: () => screen },
@@ -342,4 +343,70 @@ test("a TUI deletion while the shelf is open prevents stale insertion", async ()
   await find(panel, "Implement issue").onclick()
   assert.deepEqual(app.calls, [])
   assert.equal(find(panel, "Implement issue"), undefined)
+})
+
+test("F6 activates only the current shelf and leaves the draft untouched", async () => {
+  const clicked = []
+  const button = id => ({
+    checkVisibility: () => true,
+    closest: () => null,
+    click: () => clicked.push(id),
+  })
+  let editors = [button("editor")]
+  const app = load(undefined, {
+    querySelectorAll(selector) {
+      if (selector.includes("composer-editor")) return editors
+      if (selector === "[data-prompt-shelf-trigger]") return [button("draft")]
+      assert.equal(selector, '[data-slot="session-plugin-pill"][aria-label="Prompt Shelf"]')
+      return [button("session")]
+    },
+  })
+  await tick()
+  const open = app.commands.find(command => command.bind === "f6")
+  open.run()
+  editors = []
+  open.run()
+  await app.session()
+  open.run()
+  assert.deepEqual(clicked, ["draft", "session"])
+  assert.deepEqual(app.calls, [])
+})
+
+test("keyboard search targets only the first match and ignores IME confirmation", async () => {
+  const app = load()
+  const panel = await app.session()
+  const search = find(panel, "Search prompts")
+  search.value = "merge"
+  search.oninput()
+  const first = find(panel, "Review merge request")
+  first.click = first.onclick
+  first.focus = () => { first.focused = true }
+  const event = { preventDefault() {}, stopPropagation() {} }
+  search.onkeydown({ ...event, key: "ArrowDown" })
+  assert.equal(first.focused, true)
+  search.onkeydown({ ...event, key: "Enter", isComposing: true })
+  await tick()
+  assert.deepEqual(app.calls, [])
+  search.onkeydown({ ...event, key: "Enter" })
+  await tick()
+  assert.match(app.calls[0], /Review the merge request/)
+  assert.equal(app.calls.length, 2)
+})
+
+test("closing a picker during refresh cancels the pick and simultaneous clicks do not race", async () => {
+  const app = load()
+  const panel = await app.session()
+  const card = find(panel, "Implement issue")
+  let reads = 0, finish
+  app.library.load = () => {
+    reads++
+    return new Promise(resolve => { finish = resolve })
+  }
+  const first = card.onclick()
+  const second = find(panel, "Review local changes").onclick()
+  assert.equal(reads, 1)
+  card.isConnected = false
+  finish(app.library.value)
+  await Promise.all([first, second])
+  assert.deepEqual(app.calls, [])
 })

@@ -131,20 +131,21 @@ export function browserControls(actions: Actions, edit: (prompt?: Template) => v
     return move(from, to)
   }
 
+  let picking = false
   function card(prompt: Template, index: number) {
     const item = document.createElement("article")
     const insert = button(prompt.label, async () => {
       dismiss()
       const route = actions.route()
-      if (insert.disabled) return
-      insert.disabled = true
+      if (picking) return
+      picking = true
       try {
         await actions.refresh()
       } catch {
         hint.textContent = "Could not reload prompts. Reopen the shelf."
         return
       } finally {
-        insert.disabled = false
+        picking = false
       }
       if (actions.route() !== route || insert.isConnected === false) return
       const latest = actions.prompts().find(item => item.id === prompt.id)
@@ -201,6 +202,14 @@ export function browserControls(actions: Actions, edit: (prompt?: Template) => v
 
   search.value = ""
   search.oninput = render
+  search.onkeydown = event => {
+    if (event.isComposing || (event.key !== "Enter" && event.key !== "ArrowDown")) return
+    event.preventDefault()
+    event.stopPropagation()
+    const first = rail.querySelector("button")
+    if (event.key === "Enter") first?.click()
+    else first?.focus()
+  }
   render()
   return { preview, header, rail, hint, dismiss: () => { if (!dragged) dismiss() } }
 }

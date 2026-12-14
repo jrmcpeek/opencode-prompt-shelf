@@ -1,3 +1,4 @@
+import { BoxRenderable, ScrollBoxRenderable, TextAttributes, TextRenderable } from "@opentui/core"
 import type { Plugin } from "@opencode/plugin/tui"
 import { randomUUID } from "node:crypto"
 import { readLibrary, saveLibrary, type Snapshot, type Template } from "./library.js"
@@ -6,6 +7,7 @@ type Context = Plugin.Context
 type Editor = {
   traits?: { owner?: string; role?: string; status?: string }
   isDestroyed?: boolean
+  hasSelection?(): boolean
   plainText: string
   insertText(text: string): void
 }
@@ -72,6 +74,44 @@ async function edit(ctx: Context, title: string, body: string) {
   return { label, text }
 }
 
+function preview(ctx: Context, prompt: Template) {
+  const { dialog } = ctx.ui
+  const renderer = ctx.renderer
+  const color = ctx.theme.surface("dialog").text
+  return new Promise<"insert" | "back" | undefined>(resolve => {
+    dialog.show(() => {
+      const box = new BoxRenderable(renderer, { paddingX: 2, paddingBottom: 1, gap: 1 })
+      box.add(new TextRenderable(renderer, {
+        content: prompt.label, attributes: TextAttributes.BOLD, fg: color.base, height: 1,
+      }))
+      const scroll = new ScrollBoxRenderable(renderer, {
+        height: Math.max(2, Math.min(24, renderer.height - 9)),
+        scrollX: false,
+        onKeyDown(key) {
+          if (key.name !== "return" && key.name !== "f2") return
+          key.preventDefault()
+          key.stopPropagation()
+          if (key.name === "f2") resolve("back")
+          else {
+            resolve("insert")
+            dialog.clear()
+          }
+        },
+      })
+      scroll.add(new TextRenderable(renderer, {
+        content: prompt.text, fg: color.base, wrapMode: "word", flexShrink: 0,
+      }))
+      box.add(scroll)
+      box.add(new TextRenderable(renderer, {
+        content: "↑↓ scroll   F2 back   Enter insert   Esc close", fg: color.muted,
+      }))
+      scroll.focus()
+      return box
+    }, () => resolve(undefined))
+    dialog.set({ size: "large", centered: true })
+  })
+}
+
 async function open(ctx: Context, recovery: Recovery) {
   const editor = chat(ctx)
   if (!editor) {
@@ -81,18 +121,40 @@ async function open(ctx: Context, recovery: Recovery) {
   const initial = editor.plainText
   const state = readLibrary()
   const options = state.prompts.map(p => ({ title: p.label, value: p.id }))
-  const choice = await ctx.ui.dialog.select({
-    title: "Prompt Shelf",
-    placeholder: "Search prompts",
-    options: [
-      ...options.map(item => ({ ...item, value: "insert:" + item.value })),
-      ...(recovery.pending ? [
-        { title: "Recover unsaved prompt as new", value: "new" },
-        { title: "Discard unsaved prompt", value: "discard" },
-      ] : [{ title: "+ New prompt", value: "new" }]),
-      ...(options.length ? [{ title: "Manage prompts", value: "manage" }] : []),
-    ],
-  })
+  let choice: string | undefined
+  let current: string | undefined
+  while (true) {
+    let viewing: ReturnType<typeof preview> | undefined
+    choice = await ctx.ui.dialog.select<string>({
+      title: "Prompt Shelf",
+      placeholder: "Search prompts",
+      options: [
+        ...options.map(item => ({ ...item, value: "insert:" + item.value })),
+        ...(recovery.pending ? [
+          { title: "Recover unsaved prompt as new", value: "new" },
+          { title: "Discard unsaved prompt", value: "discard" },
+        ] : [{ title: "+ New prompt", value: "new" }]),
+        ...(options.length ? [{ title: "Manage prompts", value: "manage" }] : []),
+      ],
+      current,
+      actions: options.length ? [{
+        bind: "f2",
+        title: "Preview",
+        onTrigger(value) {
+          const prompt = state.prompts.find(p => "insert:" + p.id === value)
+          if (!prompt) return
+          current = value
+          // Showing a preview replaces the picker and settles select(undefined).
+          viewing = preview(ctx, prompt)
+        },
+      }] : [],
+    })
+    if (!viewing) break
+    const result = await viewing
+    if (result === "back") continue
+    if (result === "insert") choice = current
+    break
+  }
   if (!choice) return
   if (choice === "discard") {
     if (await ctx.ui.dialog.confirm({ title: "Discard unsaved prompt?", message: "Discard the unsaved title and text?" })) {
@@ -113,6 +175,10 @@ async function open(ctx: Context, recovery: Recovery) {
   // another session, shell mode, or a draft changed while picking.
   if (chat(ctx) !== editor || editor.plainText !== initial || readLibrary().revision !== state.revision) {
     ctx.ui.toast.show({ message: "The draft or library changed. Reopen Prompt Shelf." })
+    return
+  }
+  if (editor.hasSelection?.()) {
+    ctx.ui.toast.show({ message: "Place the cursor where you want to insert the prompt." })
     return
   }
   editor.insertText(selected.text)

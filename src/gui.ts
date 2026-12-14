@@ -1,7 +1,7 @@
 import { Command, ComposerPill, Ipc, Plugin, Slot, Store, createKeyed } from "@opencode/plugin/gui"
 import { Schema } from "effect"
 import { createSignal } from "solid-js"
-import { insertDraft } from "./draft"
+import { draftEditor, insertDraft } from "./draft"
 import { loadDesktop, saveLibrary, type Snapshot, type Template } from "./library.js"
 import { draftShelf, panel, type Actions } from "./shelf"
 
@@ -83,13 +83,38 @@ export default Plugin.define({
       },
     }
 
+    ctx.add(Command, {
+      id: "open",
+      title: "Open Prompt Shelf",
+      section: "prompt",
+      bind: "f6",
+      run() {
+        if (ctx.router.routing()) return
+        // The SDK provides no handle to open a mounted composer pill.
+        const session = ctx.screen.current()
+        if (!session && !draftEditor()) {
+          ctx.toast.show({ title: "Open a writable chat draft to use Prompt Shelf." })
+          return
+        }
+        const selector = session
+          ? '[data-slot="session-plugin-pill"][aria-label="Prompt Shelf"]'
+          : "[data-prompt-shelf-trigger]"
+        const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>(selector))
+          .filter(button => button.checkVisibility() && !button.closest('[inert], [aria-hidden="true"]'))
+        if (buttons.length !== 1) {
+          ctx.toast.show({ title: "Open a chat to use Prompt Shelf." })
+          return
+        }
+        buttons[0].click()
+      },
+    })
     ctx.add(Slot, {
       at: "window.bottom",
       render: () => draftShelf(actions, () => !ctx.screen.current()),
     })
     ctx.add(ComposerPill, {
       id: "shelf",
-      show: () => ({ label: "Prompt Shelf", icon: "bullet-list" as const }),
+      show: () => ({ label: "Prompt Shelf", title: "Prompt Shelf", icon: "bullet-list" as const }),
       menu: input => panel(actions, () => input.close()),
     })
     void refresh().catch(() => ctx.toast.show({ title: "Could not load Prompt Shelf." }))

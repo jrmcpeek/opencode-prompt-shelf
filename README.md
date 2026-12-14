@@ -4,7 +4,7 @@ Insert a Markdown template into a draft in OpenCode Desktop or the TUI. Edit the
 
 ## Try it locally
 
-Use OpenCode 2.5.1 and Node.js 22.12+ with npm. From the repository root run
+Use OpenCode 2.5.1. Building and testing locally requires Node.js 26.4+ with npm for the OpenTUI test renderer. From the repository root run
 
 ```sh
 npm ci
@@ -22,11 +22,13 @@ This builds both plugins and runs the tests. Under `~/.config/opencode/`, add th
 }
 ```
 
-Restart Desktop and check **Settings → Extensions → Plugins**. In a new or existing chat, click **Prompt Shelf** above the composer and choose a template. You can also search for **Prompt Shelf** in the command palette. Replace any literal `<URL>` in the draft. The host inserts text at the last cursor position or appends it when there is no cursor. A selection is not replaced.
+Restart Desktop and check **Settings → Extensions → Plugins**. In a new or existing chat, press **F6** or click **Prompt Shelf** above the composer. You can also search for **Prompt Shelf** in the command palette. Replace any literal `<URL>` in the draft. The host inserts text at the last cursor position or appends it when there is no cursor. A selection is not replaced.
 
 To disable the shelf, switch the plugin off in Settings. To uninstall it, remove its directory from the list.
 
 ## Desktop
+
+Type to search, then press **Enter** to insert the first match. Press **Down** to focus the first match and **Tab** to move through the controls. To change F6, find **Open Prompt Shelf** in **Settings → Shortcuts**.
 
 Choose **+ New prompt**, enter a title and prompt text, and choose **Save prompt**. Select **Edit** beside a title to rename it or change the saved text. Closing the shelf keeps unfinished edits in the current window until you save, cancel, or reload the plugin.
 
@@ -39,7 +41,11 @@ Changing a URL or rewriting the draft leaves the saved prompt alone. The plugin 
 
 ## TUI
 
-Focus a chat draft and press **F6**. If you upgraded from a Desktop-only build and F6 does nothing, restart the background service with `opencode service restart` and reopen the TUI. Restarting the service briefly disconnects other clients. Search by title and press Enter to insert the prompt at the cursor. Escape cancels the picker.
+Focus a chat draft and press **F6**. Search by title and use the arrow keys to highlight a prompt. Press **Enter** to insert it or **F2** to preview the full text.
+
+In preview, use the arrow keys or Page Up and Page Down to scroll. **Enter** inserts the prompt, **F2** returns to the list with the same prompt highlighted and **Escape** closes without inserting. Clear any selection in the draft before inserting.
+
+If you upgraded from a Desktop-only build and F6 does nothing, restart the background service with `opencode service restart` and reopen the TUI. Restarting the service briefly disconnects other clients.
 
 **+ New prompt** starts with the current draft as the suggested text. Check the text before saving it to your shared library. **Manage prompts** lets you edit a prompt, replace its text with the draft, move it to the top or delete it. If a save fails after you enter text, press F6 to recover it as a new prompt before closing the TUI.
 
