@@ -2,6 +2,7 @@ const plugin = require("@opencode/plugin")
 const ui = require("@opencode/ui")
 
 module.exports = plugin.defineWindow(ctx => {
+  const app = ctx.GetService("App")
   const composer = ctx.GetService("Composer")
   const dialog = ctx.GetService("Dialog")
   const tabs = ctx.GetService("Tabs")
@@ -81,11 +82,41 @@ module.exports = plugin.defineWindow(ctx => {
     }
   }
 
+  const RETRY_DELAYS = [100, 250, 500, 1000, 1500]
+
+  function wait(ms) {
+    return typeof setTimeout === "function"
+      ? new Promise(resolve => setTimeout(() => resolve(undefined), ms))
+      : Promise.resolve()
+  }
+
+  function transientFailure(method, response) {
+    if (!response) return method === "load"
+    const { status } = response
+    if (status === 401 || status === 403 || status === 502 || status === 503) return true
+    if (status === 400 && response.json?.type === "rpc.unavailable") return true
+    if (method !== "load") return false
+    return status === 0 || status === 408 || status === 425 || status === 429 ||
+      (typeof status === "number" && status >= 500)
+  }
+
   // Target this machine even while the active tab is connected over SSH.
+  // Retry transient wake/reconnect failures because RpcAsync has no host backoff.
   async function request(method, input) {
-    const response = await server.RpcAsync(ctx.id, method, input, { server: "local" })
-    const snapshot = response.json?.output
-    if (!response.ok || !Number.isSafeInteger(snapshot?.revision) || !Array.isArray(snapshot.prompts)) {
+    let response
+    for (let attempt = 0; ; attempt++) {
+      try {
+        response = await server.RpcAsync(ctx.id, method, input, { server: "local" })
+      } catch (err) {
+        if (method !== "load" || attempt >= RETRY_DELAYS.length) throw err
+        await wait(RETRY_DELAYS[attempt])
+        continue
+      }
+      if (response?.ok || attempt >= RETRY_DELAYS.length || !transientFailure(method, response)) break
+      await wait(RETRY_DELAYS[attempt])
+    }
+    const snapshot = response?.json?.output
+    if (!response?.ok || !Number.isSafeInteger(snapshot?.revision) || !Array.isArray(snapshot.prompts)) {
       throw new Error("Prompt Shelf RPC failed")
     }
     if (revision !== snapshot.revision || !prompts.length) {
@@ -110,6 +141,7 @@ module.exports = plugin.defineWindow(ctx => {
   function refresh() {
     if (loading) return loading
     if (busy) return
+    const hadError = !!error
     error = ""
     loading = request("load", {}).catch(() => {
       prompts = []
@@ -120,6 +152,7 @@ module.exports = plugin.defineWindow(ctx => {
       loading = undefined
       changed.Fire()
     })
+    if (hadError) changed.Fire()
     return loading
   }
 
@@ -297,15 +330,13 @@ module.exports = plugin.defineWindow(ctx => {
         ui.text(editing.id ? "Edit prompt" : "New prompt", { color: "text-strong" }),
         ui.button({ key: "cancel", text: "Cancel", variant: "ghost", onPress: () => { browse(); return refresh() } }),
       ]),
-      ui.field({ editor: title, placeholder: "Title", label: "Prompt title", onSubmit: () => body.Focus() }),
+      ui.field({ editor: title, w: "full", placeholder: "Title", label: "Prompt title", onSubmit: () => body.Focus() }),
       ui.frame({
-        key: "prompt-body", minH: 112, maxH: 190, pad: 8, radius: 6,
-        border: body.Focused() ? "border-focus" : "border-weak", fill: "bg-base",
-        cursor: "text", scrollY: true, layout: false, enter: "none", exit: "none",
+        key: "prompt-body", layout: false, enter: "none", exit: "none",
         onPress: () => { if (!body.Focused()) body.Focus() },
       }, [
         ui.field({
-          editor: body, multiline: true, variant: "bare", w: "full",
+          editor: body, multiline: true, w: "full", minH: 112, maxH: 190, cursor: "text",
           placeholder: "Write your reusable prompt…", label: "Prompt text",
           onSubmit: () => body.Insert("\n"),
         }),
@@ -640,6 +671,13 @@ module.exports = plugin.defineWindow(ctx => {
       ])
     },
   })
+
+  function recoverOnWake(active) {
+    if (active && !editing && (error || !prompts.length || popover.IsOpen("picker"))) refresh()
+  }
+  app.VisibilityChanged.Connect(recoverOnWake)
+  ctx.FocusChanged.Connect(visible => { if (visible && !editing && error) refresh() })
+  server.Connected.Connect(recoverOnWake)
 
   // Populate the command palette before the shelf is opened for the first time.
   refresh()
