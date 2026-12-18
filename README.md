@@ -30,7 +30,7 @@ Alternatively, add the package name to the existing `plugins` array in `~/.confi
 }
 ```
 
-For a TUI-only installation, use `~/.config/opencode/cli.json` instead. Use `@latest` for automatic updates or `opencode-prompt-shelf@0.4.0` to pin this release.
+For a TUI-only installation, use `~/.config/opencode/cli.json` instead. Use `@latest` for automatic updates or `opencode-prompt-shelf@0.4.1` to pin this release.
 
 Restart OpenCode and approve Prompt Shelf when prompted on Desktop (`server-write` allows Desktop to call the local library service). Focus a chat draft and press **F6**. Choose **+ New prompt** to save your first prompt. You can add, edit and delete prompts without rebuilding.
 

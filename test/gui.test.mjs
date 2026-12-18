@@ -22,13 +22,37 @@ function desktop(initial = { revision: 0, prompts: [] }) {
     "@opencode/plugin": { defineWindow: setup => setup },
     "@opencode/ui": ui,
   }
-  runInNewContext(source, { module, require: id => modules[id] })
-  const app = { active: true, tab: "first", text: "Prefix ", focused: false, modal: false }
+  const app = { active: true, tab: "first", text: "Prefix ", focused: false, modal: false, delays: [] }
+  const signal = () => {
+    const listeners = []
+    return {
+      Connect(fn) { listeners.push(fn); return { Disconnect() {} } },
+      emit(...args) { return Promise.all(listeners.map(fn => fn(...args))) },
+    }
+  }
+  const visibility = signal()
+  const windowFocus = signal()
+  const connected = signal()
+  app.setVisible = shown => visibility.emit(shown)
+  app.setWindowFocus = hasFocus => windowFocus.emit(hasFocus)
+  app.setConnected = up => connected.emit(up)
+  runInNewContext(source, {
+    module,
+    require: id => modules[id],
+    setTimeout: (fn, ms) => {
+      app.delays.push(ms)
+      if (app.timer) return app.timer(fn, ms)
+      setImmediate(fn)
+      return 0
+    },
+  })
   app.library = initial
   app.commands = new Map()
   const services = {
+    App: { VisibilityChanged: visibility },
     Toast: { Error: text => { app.error = text } },
     Server: {
+      Connected: connected,
       async RpcAsync(id, method, input, options) {
         assert.equal(id, "opencode-prompt-shelf")
         assert.equal(options.server, "local")
@@ -88,6 +112,7 @@ function desktop(initial = { revision: 0, prompts: [] }) {
     AddComposerPill: spec => { app.pill = spec },
     AddPopover: spec => { app.picker = spec },
     AddSlot: spec => { app.slot = spec },
+    FocusChanged: windowFocus,
   })
   const cache = new Map()
   const view = {
@@ -687,20 +712,69 @@ test("shelf renders the bottom divider ledge and editing updates or deletes by i
   assert.deepEqual(app.library.prompts, [])
 })
 
-test("editor body inserts a newline on Enter and focuses when clicking anywhere in its box", async () => {
+test("editor body uses native multiline wrapping without bare single-line mode and focuses on box press", async () => {
   const app = desktop()
   await app.command.run()
   app.find("+ New prompt").onPress()
+  const titleField = app.find("Title")
+  assert.equal(titleField.w, "full")
   const bodyField = app.find("Prompt text")
   assert.equal(bodyField.multiline, true)
+  assert.equal(bodyField.variant, undefined)
+  assert.equal(bodyField.w, "full")
+  assert.equal(bodyField.minH, 112)
+  assert.equal(bodyField.maxH, 190)
   const bodyBox = app.all("frame").find(n => n.key === "prompt-body")
-  assert.equal(bodyBox.border, "border-weak")
+  assert.equal(bodyBox.border, undefined)
+  assert.equal(bodyBox.scrollY, undefined)
   bodyBox.onPress()
   assert.equal(app.focus, bodyField.editor)
-  assert.equal(app.all("frame").find(n => n.key === "prompt-body").border, "border-focus")
   bodyField.editor.SetText("Line 1")
   bodyField.onSubmit()
-  bodyField.editor.Insert("Line 2")
-  assert.equal(bodyField.editor.Text(), "Line 1\nLine 2")
+  bodyField.editor.Insert("Line 2\nLine 3")
+  assert.equal(bodyField.editor.Text(), "Line 1\nLine 2\nLine 3")
   assert.deepEqual(app.library.prompts, [])
+})
+
+test("transient local server wake failures retry without wiping the shelf and recover on window restore or reconnect", async () => {
+  const app = desktop({ revision: 1, prompts: [{ id: "p1", label: "Review", text: "Check changes\nLine 2" }] })
+  await new Promise(resolve => setImmediate(resolve))
+
+  // Simulate clicking the pill right after un-minimizing/idle while the local sidecar reconnects
+  // and its Location registers plugin RPC handlers.
+  const wakeResponses = [
+    { ok: false, status: 0, error: 'Server "local" is not connected' },
+    { ok: false, status: 400, json: { type: "rpc.unavailable", message: "RPC is unavailable: opencode-prompt-shelf" } },
+    { ok: true, json: { output: structuredClone(app.library) } },
+  ]
+  let calls = 0
+  app.delays = []
+  app.request = () => wakeResponses[Math.min(calls++, wakeResponses.length - 1)]
+  await app.pill.run()
+  assert.equal(calls, 3)
+  assert.deepEqual(app.delays, [100, 250])
+  assert.deepEqual(app.labels(), ["Review"])
+
+  // Close the shelf, exhaust all retries on a prolonged outage, then verify restoring visibility
+  // or reconnecting automatically recovers without clicking Reload.
+  await app.pill.run()
+  app.request = () => ({ ok: false, status: 503, error: "HTTP 503" })
+  await app.pill.run()
+  app.find("Could not load the local library. Check that the Prompt Shelf server plugin is running.")
+  assert.equal(app.all("button").length, 1)
+
+  app.request = undefined
+  await app.setVisible(true)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(app.labels(), ["Review"])
+
+  // Also verify server.Connected recovery when an open shelf hit an outage.
+  app.request = () => ({ ok: false, status: 0, error: "connection refused" })
+  await app.find("Review").onPress()
+  assert.equal(app.text, "Prefix ")
+  app.find("Reload")
+  app.request = undefined
+  await app.setConnected(true)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(app.labels(), ["Review"])
 })
