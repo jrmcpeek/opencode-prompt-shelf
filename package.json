@@ -1,6 +1,6 @@
 {
   "name": "opencode-prompt-shelf",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Save, search, preview and insert reusable prompts into editable drafts in OpenCode Desktop and TUI.",
   "license": "MIT",
   "author": "Jamie McPeek",
@@ -24,29 +24,28 @@
   ],
   "type": "module",
   "exports": {
-    "./gui-experimental": "./dist/gui-experimental.cjs",
+    ".": "./dist/server.js",
+    "./gui-experimental": "./gui/plugin.toml",
     "./tui": "./dist/tui.js"
   },
   "files": [
-    "dist/gui-experimental.cjs",
+    "dist/server.js",
     "dist/tui.js",
-    "dist/library.js"
+    "dist/library.js",
+    "gui/plugin.toml",
+    "gui/init.js"
   ],
   "scripts": {
-    "dev": "vite build --configLoader runner --watch",
-    "build": "tsc --noEmit && tsc -p tsconfig.tui.json && vite build --configLoader runner",
+    "dev": "tsc --watch",
+    "build": "tsc && tsc -p gui/tsconfig.json",
     "prepack": "npm run build",
     "check:package": "node scripts/check-package.mjs",
     "test": "npm run check:package && node --test"
   },
   "devDependencies": {
-    "@opencode/plugin": "2.5.1",
-    "@opentui/core": "0.9.13",
+    "@opencode/plugin": "2.6.3",
+    "@opentui/core": "0.9.18",
     "@types/node": "26.6.12",
-    "effect": "4.1.0",
-    "solid-js": "^1.9.0",
-    "typescript": "~5.9.3",
-    "vite": "^7.0.0",
-    "vite-plugin-solid": "^2.11.0"
+    "typescript": "7.1.2"
   }
 }

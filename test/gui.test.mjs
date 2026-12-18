@@ -1,0 +1,706 @@
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import test from "node:test"
+import { runInNewContext } from "node:vm"
+
+function nodes(root) {
+  return [root, ...(root.children ?? []).flatMap(nodes)]
+}
+
+function desktop(initial = { revision: 0, prompts: [] }) {
+  const source = readFileSync(new URL("../gui/init.js", import.meta.url), "utf8")
+  const module = {}
+  const ui = {
+    text: (text, props) => ({ kind: "text", ...props, text }),
+    icon: (name, props) => ({ kind: "icon", ...props, name }),
+    divider: props => ({ kind: "divider", ...props }),
+  }
+  for (const kind of ["row", "col", "field", "button", "iconButton", "box", "dragItem", "dropZone", "frame"]) {
+    ui[kind] = (props, children) => ({ kind, ...props, children })
+  }
+  const modules = {
+    "@opencode/plugin": { defineWindow: setup => setup },
+    "@opencode/ui": ui,
+  }
+  runInNewContext(source, { module, require: id => modules[id] })
+  const app = { active: true, tab: "first", text: "Prefix ", focused: false, modal: false }
+  app.library = initial
+  app.commands = new Map()
+  const services = {
+    Toast: { Error: text => { app.error = text } },
+    Server: {
+      async RpcAsync(id, method, input, options) {
+        assert.equal(id, "opencode-prompt-shelf")
+        assert.equal(options.server, "local")
+        if (app.request) return app.request(method, input)
+        if (method === "save") {
+          if (input.revision !== app.library.revision) return { ok: false }
+          const revision = input.revision + 1
+          app.library = { revision, prompts: input.prompts.map(p => ({ ...p, id: p.id || String(revision) })) }
+        }
+        return { ok: true, json: { output: structuredClone(app.library) } }
+      },
+    },
+    Layout: { Narrow: () => app.narrow, Focus: key => { app.focus = key } },
+    Composer: {
+      Active: () => app.active,
+      Text: () => app.text,
+      InsertText: text => { app.text += text },
+      Focus: () => { app.focused = true },
+    },
+    Tabs: { List: () => [{ active: true, id: app.tab, sessionId: app.sessionId }] },
+    Dialog: { AnyOpen: () => app.modal },
+    Popover: {
+      IsOpen: id => app.open?.id === id,
+      Open: spec => { app.open = spec },
+      Close: () => { app.open = undefined },
+    },
+  }
+  module.exports({
+    id: "opencode-prompt-shelf",
+    CreateEditor() {
+      let text = ""
+      let change, keyPress, focusChange
+      const editor = {
+        Text: () => text,
+        SetText: value => { text = value; change?.(text) },
+        Insert: value => { text += value; change?.(text) },
+        Changed: { Connect: fn => { change = fn } },
+        KeyPressed: { Connect: fn => { keyPress = fn } },
+        FocusChanged: { Connect: fn => { focusChange = fn } },
+        Focused: () => app.focus === editor,
+        press: key => keyPress?.(key),
+        Focus() {
+          if (app.focus === editor) return
+          app.focus = editor
+          focusChange?.(true)
+        },
+      }
+      return editor
+    },
+    CreateSignal: () => ({ Fire() {}, Version: () => 0 }),
+    GetService: name => services[name],
+    AddCommand(spec) {
+      if (spec.id === "open") app.command = spec
+      app.commands.set(spec.id, spec)
+      return { Withdraw: () => app.commands.delete(spec.id) }
+    },
+    AddComposerPill: spec => { app.pill = spec },
+    AddPopover: spec => { app.picker = spec },
+    AddSlot: spec => { app.slot = spec },
+  })
+  const cache = new Map()
+  const view = {
+    Memo(key, version, build) {
+      if (cache.get(key)?.version !== version) cache.set(key, { version, value: build() })
+      return cache.get(key).value
+    },
+  }
+  const render = app.picker.render
+  app.picker.render = () => render(view)
+  app.shelf = () => app.picker.render()
+  app.all = kind => nodes(app.picker.render()).filter(n => n.kind === kind)
+  app.find = label => {
+    const node = nodes(app.picker.render()).find(n => (n.label === label && n.kind !== "dragItem") || n.text === label || n.placeholder === label)
+    assert.ok(node, label)
+    return node
+  }
+  app.add = async (label, text) => {
+    await app.find("+ New prompt").onPress()
+    app.find("Title").editor.SetText(label)
+    app.find("Prompt text").editor.SetText(text)
+    await app.find("Save prompt").onPress()
+  }
+  app.labels = () => app.all("dragItem").map(n => n.label)
+  return app
+}
+
+test("clean shelf, two-column grid, literal preview and narrow layout", async () => {
+  const app = desktop()
+  await app.command.run()
+  assert.deepEqual(app.labels(), [])
+  for (const label of ["Review", "Test", "Plan"]) await app.add(label, label + "\n<URL>")
+  assert.equal(app.all("row").filter(n => n.cols === 2).length, 2)
+  const panel = () => app.shelf().children[0].children[0]
+  const reserved = app.picker.render().children[0].h
+  assert.equal(panel(), undefined)
+  const review = app.find("Review")
+  review.onHover({ entered: true })
+  const shelf = app.shelf()
+  assert.ok(shelf.children[1].border && shelf.children[1].fill)
+  assert.equal(panel().pin, undefined)
+  assert.equal(app.shelf().children[0].h, reserved)
+  assert.ok(panel().border && panel().children[0].scrollY)
+  assert.ok(nodes(panel()).some(n => n.text === "Review\n<URL>" && n.selectable))
+  review.onHover({ entered: false })
+  shelf.onHover({ entered: true })
+  assert.ok(nodes(panel()).some(n => n.text === "Review\n<URL>"))
+  app.find("Plan").onHover({ entered: true })
+  review.onHover({ entered: false })
+  assert.ok(nodes(panel()).some(n => n.text === "Plan\n<URL>"))
+  assert.equal(app.shelf().children[0].h, reserved)
+  shelf.onHover({ entered: false })
+  assert.equal(panel(), undefined)
+  review.onHover({ entered: true })
+  app.all("dragItem")[0].onDragStart()
+  assert.equal(panel(), undefined)
+  app.all("dragItem")[0].onDragEnd()
+  app.narrow = true
+  assert.equal(app.all("row").filter(n => n.cols === 1).length, 3)
+})
+
+test("F6, the session pill and the draft button open above the composer", async () => {
+  for (const trigger of ["command", "pill", "slot"]) {
+    const app = desktop()
+    assert.equal(app.command.bind, "f6")
+    assert.equal(app.command.editable, true)
+    assert.equal(app.pill.show().label, "Prompt Shelf")
+    assert.equal(app.pill.show().icon, "bullet-list")
+    assert.equal(app.slot.at, "new-session.composer.after")
+    if (trigger === "slot") {
+      const pill = nodes(app.slot.render()).find(n => n.label === "Prompt Shelf")
+      assert.equal(pill.children[0].kind, "icon")
+      assert.equal(pill.children[0].name, app.pill.show().icon)
+      await pill.onPress()
+    } else {
+      app.sessionId = "ses_1"
+      await app[trigger].run()
+    }
+    assert.equal(app.open.side, "top")
+    assert.equal(app.open.anchorKey, trigger === "slot" ? "composer" : "plugin-pill-ses_1-opencode-prompt-shelf.shelf")
+    assert.equal(app.focus, app.find("Search titles and text…").editor)
+    await app.add("Review", "Review changes.\nCheck tests.")
+    await app.find("Review").onPress()
+    assert.equal(app.text, "Prefix Review changes.\nCheck tests.")
+    assert.equal(app.focused, true)
+    assert.equal(app.open, undefined)
+  }
+})
+
+test("search by body ignores empty results and inserts only once", async () => {
+  const app = desktop()
+  await app.command.run()
+  await app.add("Review", "Local")
+  await app.add("Remote", "Check <URL>")
+  const search = app.find("Search titles and text…")
+  search.editor.SetText("no results")
+  await search.onSubmit()
+  assert.equal(app.text, "Prefix ")
+  search.editor.SetText("<url>")
+  assert.deepEqual(app.labels(), ["Remote"])
+  const stalePress = app.find("Remote").onPress
+  await search.onSubmit()
+  await stalePress()
+  assert.equal(app.text, "Prefix Check <URL>")
+})
+
+test("filtered drag preserves hidden slots and both drop edges", async () => {
+  const app = desktop()
+  await app.command.run()
+  for (const label of ["C", "B", "Hidden", "A"]) await app.add(label, label === "Hidden" ? "other" : "visible")
+  const search = app.find("Search titles and text…").editor
+  search.SetText("visible")
+  const drag = async (from, to, placement) => {
+    const after = placement === "inside" ? from < to : placement === "after"
+    const key = app.all("dragItem")[to].data + (after ? "-right" : "-left")
+    const zone = app.all("dropZone").find(n => n.key === key)
+    const event = { data: app.all("dragItem")[from].data, placement }
+    zone.onDragOver(event)
+    assert.ok(app.all("box").some(n => n.fill === "border-focus"))
+    await zone.onDrop(event)
+    assert.ok(!app.all("box").some(n => n.fill === "border-focus"))
+  }
+  await drag(0, 1, "inside")
+  assert.deepEqual(app.labels(), ["B", "A", "C"])
+  await drag(1, 0, "inside")
+  assert.deepEqual(app.labels(), ["A", "B", "C"])
+  await drag(0, 2, "after")
+  assert.deepEqual(app.labels(), ["B", "C", "A"])
+  await drag(1, 0, "before")
+  search.SetText("")
+  assert.deepEqual(app.labels(), ["C", "Hidden", "B", "A"])
+})
+
+test("editing survives dismissal, rejects duplicate names and confirms deletion", async () => {
+  const app = desktop()
+  await app.command.run()
+  await app.add("One", "Original")
+  await app.add("Two", "Other")
+  await app.find("Edit One").onPress()
+  app.find("Title").editor.SetText(" two ")
+  app.find("Prompt text").editor.SetText("Revised")
+  await app.find("Save prompt").onPress()
+  app.find("Choose a different title. This one is already in use.")
+  app.open = undefined
+  await app.command.run()
+  assert.equal(app.find("Prompt text").editor.Text(), "Revised")
+  app.find("Title").editor.SetText("Three")
+  await app.find("Save prompt").onPress()
+  assert.deepEqual(app.labels(), ["Two", "Three"])
+  await app.find("Edit Three").onPress()
+  await app.find("Delete").onPress()
+  await app.find("Keep prompt").onPress()
+  await app.find("Cancel").onPress()
+  assert.deepEqual(app.labels(), ["Two", "Three"])
+  await app.find("Edit Three").onPress()
+  await app.find("Delete").onPress()
+  await app.find("Confirm delete").onPress()
+  assert.deepEqual(app.labels(), ["Two"])
+})
+
+test("a repeated open command closes the picker without changing the draft", async () => {
+  const app = desktop()
+  await app.command.run()
+  await app.command.run()
+  assert.equal(app.open, undefined)
+  assert.equal(app.text, "Prefix ")
+  assert.equal(app.focused, true)
+})
+
+test("an inactive composer or another dialog blocks the picker", async () => {
+  for (const state of [{ active: false }, { modal: true }]) {
+    const app = Object.assign(desktop(), state)
+    assert.equal(app.command.enabled(), false)
+    await app.pill.run()
+    assert.equal(app.open, undefined)
+  }
+})
+
+test("a selection cannot follow the user to a different or changed draft", async () => {
+  for (const state of [{ active: false }, { tab: "second" }, { text: "Revised" }]) {
+    const app = desktop()
+    await app.command.run()
+    await app.add("Test", "Sample")
+    const choose = app.find("Test").onPress
+    Object.assign(app, state)
+    await choose()
+    assert.equal(app.text, state.text ?? "Prefix ")
+    assert.equal(app.focused, false)
+  }
+})
+
+test("drag grip has no competing press handler and drop zones stay behind cards until dragging", async () => {
+  const app = desktop()
+  await app.command.run()
+  await app.add("B", "Second")
+  await app.add("A", "Read this")
+  const drag = app.all("dragItem")[0]
+  const grip = nodes(drag).find(n => n.text === "⠿")
+  assert.ok(grip)
+  assert.equal(drag.children[0].children[0].onPress, undefined)
+  const card = app.all("row").find(n => n.cols === 2).children[0]
+  assert.equal(card.children[0].pin.left, 0)
+  drag.onDragStart()
+  const draggingCard = app.all("row").find(n => n.cols === 2).children[0]
+  assert.equal(draggingCard.children[1].pin.left, 0)
+  drag.onDragEnd()
+  assert.equal(app.text, "Prefix ")
+})
+
+test("stale changes never insert deleted prompts or overwrite newer data", async () => {
+  const app = desktop()
+  await app.command.run()
+  await app.add("Review", "Old")
+  app.library = { revision: 2, prompts: [] }
+  await app.find("Review").onPress()
+  assert.equal(app.text, "Prefix ")
+  await app.find("Reload").onPress()
+  await app.add("Review", "Updated")
+  app.find("Edit Review").onPress()
+  app.find("Prompt text").editor.SetText("My edit")
+  app.library = { revision: 4, prompts: [] }
+  await app.find("Save prompt").onPress()
+  assert.equal(app.find("Prompt text").editor.Text(), "My edit")
+  assert.deepEqual(app.library.prompts, [])
+  await app.find("Cancel").onPress()
+  assert.deepEqual(app.labels(), [])
+})
+
+test("dismissing while an insertion is being checked never sends it to another tab", async () => {
+  const app = desktop()
+  await app.command.run()
+  await app.add("One", "Text")
+  const delayed = Promise.withResolvers()
+  app.request = () => delayed.promise
+  const press = app.find("One").onPress
+  const pending = press()
+  app.open = undefined
+  app.tab = "another tab"
+  const reopened = app.command.run()
+  delayed.resolve({ ok: true, json: { output: app.library } })
+  await Promise.all([pending, reopened])
+  assert.equal(app.text, "Prefix ")
+  assert.equal(app.open.id, "picker")
+})
+
+test("server failures allow retry without falling back to an empty writable list", async () => {
+  const app = desktop()
+  await new Promise(resolve => setImmediate(resolve))
+  app.request = () => ({ ok: false })
+  await app.command.run()
+  assert.equal(app.all("button").length, 1)
+  app.request = undefined
+  await app.find("Reload").onPress()
+  await app.add("One", "Example")
+  assert.deepEqual(app.labels(), ["One"])
+})
+
+test("a failed insertion and reload cannot revive a deleted prompt", async () => {
+  const app = desktop()
+  await app.command.run()
+  await app.add("Old", "Gone")
+  app.request = () => ({ ok: false })
+  await app.find("Old").onPress()
+  app.library = { revision: 2, prompts: [] }
+  app.request = undefined
+  await app.find("Reload").onPress()
+  app.find("+ New prompt")
+  assert.deepEqual(app.labels(), [])
+  assert.equal(app.text, "Prefix ")
+})
+
+test("dismissal during a save preserves a failed edit and prevents duplicate writes", async () => {
+  const app = desktop()
+  await app.command.run()
+  app.find("+ New prompt").onPress()
+  app.find("Title").editor.SetText("New")
+  app.find("Prompt text").editor.SetText("Keep me")
+  const response = Promise.withResolvers()
+  let saves = 0
+  app.request = () => { saves++; return response.promise }
+  const save = app.find("Save prompt").onPress
+  const pending = save()
+  await save()
+  app.open = undefined
+  await app.command.run()
+  response.resolve({ ok: false })
+  await pending
+  assert.equal(saves, 1)
+  assert.equal(app.find("Prompt text").editor.Text(), "Keep me")
+})
+
+test("reopening keeps cached titles interactive and shares one read with insertion", async () => {
+  const app = desktop()
+  await app.command.run()
+  await app.add("One", "Text")
+  await app.command.run()
+  const delayed = Promise.withResolvers()
+  const calls = []
+  app.request = method => {
+    calls.push(method)
+    return delayed.promise
+  }
+  const reopening = app.command.run()
+  assert.deepEqual(app.labels(), ["One"])
+  const title = app.find("One")
+  title.onHover({ entered: true })
+  assert.equal(app.find("Text").text, "Text")
+  const first = title.onPress()
+  const second = title.onPress()
+  assert.equal(app.text, "Prefix ")
+  delayed.resolve({ ok: true, json: { output: app.library } })
+  await Promise.all([reopening, first, second])
+  assert.deepEqual(calls, ["load"])
+  assert.equal(app.text, "Prefix Text")
+})
+
+test("a cached hover preview follows its prompt through refresh and deletion", async () => {
+  const app = desktop()
+  await app.command.run()
+  await app.add("B", "Second")
+  await app.add("A", "First")
+  for (const deleted of [false, true]) {
+    await app.command.run()
+    const delayed = Promise.withResolvers()
+    app.request = () => delayed.promise
+    const reopening = app.command.run()
+    app.find("B").onHover({ entered: true })
+    const [a, b] = app.library.prompts
+    app.library = { revision: app.library.revision + 1, prompts: deleted ? [a] : [a, { ...b, text: "Updated" }] }
+    delayed.resolve({ ok: true, json: { output: app.library } })
+    await reopening
+    if (deleted) {
+      assert.deepEqual(app.labels(), ["A"])
+      assert.equal(app.shelf().children[0].children.length, 0)
+    } else {
+      app.find("Updated")
+    }
+  }
+})
+
+test("long preview shares the shelf hover boundary and resets on search or Escape", async () => {
+  const app = desktop()
+  await app.command.run()
+  const text = "Literal **markdown**\n".repeat(50)
+  await app.add("Review", text)
+  const title = app.find("Review")
+  const search = app.find("Search titles and text…")
+  assert.equal(search.focusDown, title.key)
+  title.onKey({ keyName: "F2" })
+  const shelf = app.shelf()
+  const frame = shelf.children[0].children[0]
+  const preview = frame.children[0]
+  assert.equal(app.focus, preview.key)
+  assert.equal(frame.focusReturn, title.key)
+  assert.ok(preview.scrollY && preview.focusable)
+  assert.equal(app.find(text).selectable, true)
+  shelf.onKey({ keyName: "Escape" })
+  assert.equal(app.open.id, "picker")
+  title.onHover({ entered: true })
+  search.editor.press("Escape")
+  assert.equal(app.shelf().children[0].children.length, 0)
+  title.onHover({ entered: true })
+  search.editor.SetText("rev")
+  assert.equal(app.shelf().children[0].children.length, 0)
+  assert.equal(app.text, "Prefix ")
+})
+
+test("newest first, save feedback, validation focus and safe delete confirmation", async () => {
+  const app = desktop()
+  await app.command.run()
+  await app.add("Old", "Original")
+  await app.add("New", "Recent")
+  assert.deepEqual(app.labels(), ["New", "Old"])
+  app.find("Saved “New”")
+  const search = app.find("Search titles and text…").editor
+  search.SetText("Recent")
+  app.find("Edit New").onPress()
+  app.find("Prompt text").editor.SetText("  ")
+  await app.find("Save prompt").onPress()
+  assert.equal(app.focus, app.find("Prompt text").editor)
+  app.find("Prompt text").editor.SetText("Updated")
+  app.find("Title").editor.SetText("old")
+  await app.find("Save prompt").onPress()
+  assert.equal(app.focus, app.find("Title").editor)
+  app.find("Delete").onPress()
+  app.find("Keep prompt")
+  assert.equal(app.find("Confirm delete").variant, "danger")
+  app.find("Keep prompt").onPress()
+  await app.find("Cancel").onPress()
+  assert.equal(search.Text(), "Recent")
+  assert.deepEqual(app.labels(), ["New"])
+  await app.add("Unfiltered", "Different body")
+  assert.equal(search.Text(), "")
+  assert.deepEqual(app.labels(), ["Unfiltered", "New", "Old"])
+})
+
+test("title drag, empty last cell, narrow edges and keyboard moves use the visible order", async () => {
+  const app = desktop()
+  await app.command.run()
+  for (const name of ["C", "B", "A"]) await app.add(name, name + " text")
+  const drag = app.all("dragItem")[0]
+  assert.ok(nodes(drag).some(n => n.label === "A"))
+  drag.onDragStart()
+  const event = { data: drag.data }
+  app.all("dropZone")[0].onDragOver(event)
+  app.find("Current position · 1 of 3")
+  const end = app.all("dropZone").find(n => n.key === "last-slot")
+  assert.equal(end.key, "last-slot")
+  end.onDragOver(event)
+  app.find("Move to position 3 of 3")
+  await end.onDrop(event)
+  drag.onDragEnd()
+  assert.deepEqual(app.labels(), ["B", "C", "A"])
+  assert.notEqual(app.focus, app.find("A").key)
+  await app.find("A").onKey({ keyName: "alt+ArrowLeft" })
+  assert.equal(app.focus, app.find("A").key)
+  assert.deepEqual(app.labels(), ["B", "A", "C"])
+  await app.find("A").onKey({ keyName: "alt+ArrowRight" })
+  assert.deepEqual(app.labels(), ["B", "C", "A"])
+  app.narrow = true
+  const top = app.all("dropZone")[0]
+  assert.ok(top.key.endsWith("-top"))
+  top.onDragOver(event)
+  await top.onDrop(event)
+  assert.deepEqual(app.labels(), ["A", "B", "C"])
+  assert.equal(app.text, "Prefix ")
+})
+
+test("palette commands load before opening, track renames and never follow a switched draft", async () => {
+  const app = desktop({ revision: 1, prompts: [{ id: "one", label: "First", text: "One" }] })
+  await new Promise(resolve => setImmediate(resolve))
+  const command = app.commands.get("insert-one")
+  assert.equal(command.title, "Prompt Shelf · First")
+  await command.run()
+  assert.equal(app.text, "Prefix One")
+  assert.equal(app.open, undefined)
+  await app.command.run()
+  app.find("Edit First").onPress()
+  app.find("Title").editor.SetText("Renamed")
+  await app.find("Save prompt").onPress()
+  const renamed = app.commands.get("insert-one")
+  assert.equal(renamed.title, "Prompt Shelf · Renamed")
+  await app.command.run()
+  const pending = renamed.run()
+  app.tab = "second"
+  await pending
+  assert.equal(app.text, "Prefix One")
+  app.library = { revision: 3, prompts: [] }
+  await renamed.run()
+  assert.ok(!app.commands.has("insert-one"))
+  assert.match(app.error, /changed elsewhere/)
+  assert.equal(app.text, "Prefix One")
+})
+
+test("leaving the rail clears the line and a row gap drops at the row boundary", async () => {
+  const app = desktop()
+  await app.command.run()
+  for (const name of ["C", "B", "A"]) await app.add(name, name + " text")
+  const drag = app.all("dragItem")[0]
+  const event = { data: drag.data }
+  drag.onDragStart()
+  const gap = app.all("dropZone").find(n => n.key === "row-end-0")
+  assert.notEqual(gap, app.all("dropZone").find(n => n.key === gap.key))
+  gap.onDragOver(event)
+  app.find("Move to position 2 of 3")
+  app.all("col").find(n => n.key === "results").onHover({ entered: false })
+  assert.ok(!app.all("box").some(n => n.fill === "border-focus"))
+  gap.onDragOver(event)
+  await gap.onDrop(event)
+  drag.onDragEnd()
+  assert.deepEqual(app.labels(), ["B", "A", "C"])
+})
+
+test("dismissed edits disable direct palette insertion until resolved", async () => {
+  const app = desktop()
+  await app.command.run()
+  await app.add("Review", "Original")
+  const command = app.commands.get("insert-1")
+  app.find("Edit Review").onPress()
+  app.find("Prompt text").editor.SetText("In progress")
+  app.open = undefined
+  assert.equal(command.enabled(), false)
+  await command.run()
+  assert.equal(app.text, "Prefix ")
+  await app.command.run()
+  assert.equal(app.find("Prompt text").editor.Text(), "In progress")
+  await app.find("Cancel").onPress()
+  await app.command.run()
+  assert.equal(command.enabled(), true)
+  await command.run()
+  assert.equal(app.text, "Prefix Original")
+})
+
+test("hover keeps drag targets live and clips the preview above the shelf without moving either region", async () => {
+  const app = desktop()
+  await app.command.run()
+  await app.add("Long", "A long line\n".repeat(100))
+  await app.add("Short", "Short text")
+  const height = app.shelf().children[0].h
+  const thumb = () => app.all("box").find(n => n.key === "preview-position")
+  app.find("Long").onHover({ entered: true })
+  const [slot, controls] = app.shelf().children
+  assert.equal(slot.h, height)
+  assert.equal(slot.clip, true)
+  assert.equal(controls.raise, true)
+  assert.equal(app.all("dragItem").length, 2)
+  const panel = slot.children[0]
+  const scroller = panel.children[0]
+  assert.equal(panel.exit, "none")
+  scroller.onScroll({ maxY: 408, fy: 0 })
+  const start = thumb()
+  assert.ok(start.h > 0 && start.h < panel.h)
+  scroller.onScroll({ maxY: 408, fy: 1 })
+  assert.ok(thumb().pin.top > start.pin.top)
+  scroller.onScroll({ y: 204, maxY: 408, fy: 0 })
+  assert.ok(thumb().pin.top > start.pin.top)
+  app.find("Short").onHover({ entered: true })
+  scroller.onScroll({ maxY: 408, fy: 0.5 })
+  assert.equal(thumb(), undefined)
+  app.find("Long").onHover({ entered: true })
+  assert.ok(thumb())
+  app.shelf().children[0].children[0].children[0].onScroll({ maxY: 0, fy: 0 })
+  assert.equal(thumb(), undefined)
+  app.shelf().onHover({ entered: false })
+  assert.equal(app.shelf().children[0].h, height)
+  assert.equal(app.shelf().children[0].children.length, 0)
+  app.find("Search titles and text…").editor.SetText("Short")
+  assert.deepEqual(app.labels(), ["Short"])
+})
+
+test("a retry at the same library revision replaces cached title handlers", async () => {
+  const app = desktop()
+  await app.command.run()
+  await app.add("Review", "Original")
+  const title = app.find("Review")
+  app.request = () => ({ ok: false })
+  await title.onPress()
+  app.request = undefined
+  await app.find("Reload").onPress()
+  app.find("Review").onHover({ entered: true })
+  app.find("Original")
+  app.find("Edit Review").onPress()
+  app.find("Prompt text").editor.SetText("Revised")
+  await app.find("Save prompt").onPress()
+  assert.equal(app.library.prompts[0].text, "Revised")
+})
+
+test("reordering keeps the measured overflow of unchanged previews", async () => {
+  const app = desktop()
+  await app.command.run()
+  await app.add("Short", "Brief")
+  await app.add("Long", "Lots of text\n".repeat(50))
+  app.find("Long").onHover({ entered: true })
+  assert.ok(app.all("box").some(n => n.key === "preview-track"))
+  assert.ok(app.all("box").some(n => n.key === "preview-position"))
+  app.shelf().children[0].children[0].children[0].onScroll({ maxY: 650, fy: 0 })
+  await app.all("frame").find(n => n.label === "Long").onKey({ keyName: "alt+ArrowRight" })
+  app.find("Long").onHover({ entered: true })
+  assert.ok(app.all("box").some(n => n.key === "preview-position"))
+  app.find("Edit Long").onPress()
+  app.find("Prompt text").editor.SetText("Now short")
+  await app.find("Save prompt").onPress()
+  app.find("Long").onHover({ entered: true })
+  assert.ok(!app.all("box").some(n => n.key === "preview-position"))
+})
+
+test("prompt list shows a live scroll indicator only when rows overflow", async () => {
+  const app = desktop()
+  await app.command.run()
+  for (let i = 1; i <= 14; i++) await app.add("Prompt " + i, "Body " + i)
+  assert.equal(app.all("box").find(n => n.key === "results-position"), undefined)
+  await app.add("Prompt 15", "Body 15")
+  const start = app.all("box").find(n => n.key === "results-position")
+  assert.ok(start)
+  assert.ok(app.all("box").find(n => n.key === "results-track"))
+  const results = app.all("col").find(n => n.key === "results")
+  results.onScroll({ y: 38, maxY: 38 })
+  assert.ok(app.all("box").find(n => n.key === "results-position").pin.top > start.pin.top)
+  app.find("Search titles and text…").editor.SetText("Prompt 15")
+  assert.equal(app.all("box").find(n => n.key === "results-position"), undefined)
+})
+
+test("shelf renders the bottom divider ledge and editing updates or deletes by id", async () => {
+  const app = desktop({ revision: 1, prompts: [{ id: "p1", label: "Review", text: "Original" }] })
+  await app.command.run()
+  const ledge = app.all("divider").find(n => n.key === "shelf-ledge")
+  assert.ok(ledge)
+  assert.equal(ledge.h, 2)
+  app.find("Edit Review").onPress()
+  app.find("Prompt text").editor.SetText("Revised body")
+  await app.find("Save prompt").onPress()
+  assert.equal(app.library.prompts[0].id, "p1")
+  assert.equal(app.library.prompts[0].text, "Revised body")
+  app.find("Edit Review").onPress()
+  app.find("Delete").onPress()
+  await app.find("Confirm delete").onPress()
+  assert.deepEqual(app.library.prompts, [])
+})
+
+test("editor body inserts a newline on Enter and focuses when clicking anywhere in its box", async () => {
+  const app = desktop()
+  await app.command.run()
+  app.find("+ New prompt").onPress()
+  const bodyField = app.find("Prompt text")
+  assert.equal(bodyField.multiline, true)
+  const bodyBox = app.all("frame").find(n => n.key === "prompt-body")
+  assert.equal(bodyBox.border, "border-weak")
+  bodyBox.onPress()
+  assert.equal(app.focus, bodyField.editor)
+  assert.equal(app.all("frame").find(n => n.key === "prompt-body").border, "border-focus")
+  bodyField.editor.SetText("Line 1")
+  bodyField.onSubmit()
+  bodyField.editor.Insert("Line 2")
+  assert.equal(bodyField.editor.Text(), "Line 1\nLine 2")
+  assert.deepEqual(app.library.prompts, [])
+})
