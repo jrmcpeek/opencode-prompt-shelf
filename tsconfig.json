@@ -5,8 +5,9 @@
     "moduleResolution": "Bundler",
     "strict": true,
     "skipLibCheck": true,
-    "types": ["vite/client"],
-    "noEmit": true
+    "types": ["node"],
+    "rootDir": "src",
+    "outDir": "dist"
   },
-  "include": ["src", "vite.config.ts"]
+  "include": ["src"]
 }

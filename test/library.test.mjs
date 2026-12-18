@@ -1,13 +1,9 @@
 import assert from "node:assert/strict"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
-import { runInNewContext } from "node:vm"
-import * as gui from "@opencode/plugin/gui"
-import { Schema } from "effect"
-import { readLibrary, saveLibrary } from "../dist/library.js"
+import { loadDesktop, readLibrary, saveLibrary } from "../dist/library.js"
 import { TextareaRenderable } from "@opentui/core"
 import { createTestRenderer } from "@opentui/core/testing"
 import tui from "../dist/tui.js"
@@ -21,14 +17,7 @@ function desktop(t) {
     else process.env.OPENCODE_CONFIG_DIR = previous
     rmSync(dir, { recursive: true, force: true })
   })
-  const source = readFileSync(new URL("../dist/gui-experimental.cjs", import.meta.url), "utf8")
-  const exports = {}
-  const modules = { "@opencode/plugin/gui": gui, effect: { Schema }, "solid-js": {} }
-  const require = createRequire(import.meta.url)
-  runInNewContext(source, { exports, process, require: id => modules[id] ?? require(id) })
-  let api
-  exports.default.main({ id: "shelf", provide: (_, methods) => { api = methods } })
-  return { ...api, file: join(dir, "prompt-shelf", "library.json") }
+  return { load: loadDesktop, save: saveLibrary, file: join(dir, "prompt-shelf", "library.json") }
 }
 
 function terminal(host = {}) {
@@ -197,4 +186,23 @@ test("TUI protects selected draft text on direct insertion", async t => {
   await cli.run("insert:one")
   assert.equal(cli.field.plainText, "Prefix ")
   assert.match(cli.messages.pop(), /cursor/)
+})
+
+test("the server RPC and TUI storage share revisions and reject stale or invalid writes", async t => {
+  desktop(t)
+  const { default: server } = await import("../dist/server.js")
+  let rpc
+  await server.setup({ rpc: { register(definition, handlers) {
+    assert.equal(definition.id, "opencode-prompt-shelf")
+    rpc = handlers
+  } } })
+  const empty = await rpc.load()
+  assert.deepEqual(empty, { revision: 0, prompts: [] })
+  const saved = await rpc.save({ ...empty, prompts: [{ ...item, id: "" }] })
+  assert.ok(saved.prompts[0].id)
+  assert.deepEqual(readLibrary().prompts, saved.prompts)
+  await assert.rejects(rpc.save(empty))
+  await assert.rejects(rpc.save({ ...saved, prompts: [item, item] }))
+  saveLibrary({ revision: saved.revision, prompts: [] })
+  assert.deepEqual(await rpc.load(), { revision: 2, prompts: [] })
 })

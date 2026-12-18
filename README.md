@@ -6,7 +6,7 @@
 
 Save prompts you use often and insert an editable copy into OpenCode Desktop or the terminal UI (TUI). **F6** opens the same local library in either client. Prompt Shelf never sends a message.
 
-<img src="https://raw.githubusercontent.com/jrmcpeek/opencode-prompt-shelf/main/docs/screenshots/desktop-shelf.png" width="636" alt="Desktop shelf with eight saved prompts, including reviewing a merge request, explaining a failing build and drafting release notes.">
+<img src="https://raw.githubusercontent.com/jrmcpeek/opencode-prompt-shelf/main/docs/screenshots/desktop-shelf.png" width="598" alt="Desktop shelf with eight saved prompts, including reviewing a merge request, explaining a failing build and drafting release notes.">
 
 A new library starts empty. To try it, save this as **Review a merge request**.
 
@@ -16,7 +16,7 @@ Next time, press **F6**, type `review` and press **Enter**. Replace `<URL>` in t
 
 ## Install
 
-Tested with **OpenCode 2.5.1 on Windows**. To install from npm for Desktop and the local TUI, run
+Targets **OpenCode 2.6.0 and later** (for OpenCode 2.5.x, pin `opencode-prompt-shelf@0.3.0`). To install from npm for Desktop and the local TUI, run
 
 ```sh
 opencode plugin add opencode-prompt-shelf@latest
@@ -30,9 +30,9 @@ Alternatively, add the package name to the existing `plugins` array in `~/.confi
 }
 ```
 
-For a TUI-only installation, use `~/.config/opencode/cli.json` instead. Use `@latest` for automatic updates or `opencode-prompt-shelf@0.3.0` to pin this release.
+For a TUI-only installation, use `~/.config/opencode/cli.json` instead. Use `@latest` for automatic updates or `opencode-prompt-shelf@0.4.0` to pin this release.
 
-Restart OpenCode, focus a chat draft and press **F6**. Choose **+ New prompt** to save your first prompt. You can add, edit and delete prompts without rebuilding.
+Restart OpenCode and approve Prompt Shelf when prompted on Desktop (`server-write` allows Desktop to call the local library service). Focus a chat draft and press **F6**. Choose **+ New prompt** to save your first prompt. You can add, edit and delete prompts without rebuilding.
 
 ## Using Prompt Shelf
 
@@ -41,21 +41,21 @@ Restart OpenCode, focus a chat draft and press **F6**. Choose **+ New prompt** t
 | Open the shelf | F6 or click Prompt Shelf | F6 |
 | Search | Type part of the title or body | Type part of the title |
 | Choose a prompt | Down to the first match, then Tab through controls | Up and Down |
-| Preview | Hover or focus a title and press F2 | F2 on a highlighted title |
+| Preview | Hover over a title or focus it and press F2 | F2 on a highlighted title |
 | Insert a copy | Enter in search for the first match, or click a title | Enter in the picker or preview |
-| Leave preview | Escape | F2 returns to the list, Escape closes the shelf |
+| Leave preview | Escape or move the pointer outside the shelf | F2 returns to the list, Escape closes the shelf |
 
 ### Desktop
 
-Click **Prompt Shelf** above the composer in a new or existing chat. You can also run **Open Prompt Shelf** from the command palette or change F6 in **Settings → Shortcuts**. The host inserts at the last cursor position or appends when no cursor is available.
+Click **Prompt Shelf** above the composer in a new or existing chat. You can also run **Open Prompt Shelf** from the command palette or change F6 in **Settings → Shortcuts**. To insert directly, choose **Prompt Shelf ·** followed by a prompt title in the command palette. The host inserts at the last cursor position or appends when no cursor is available.
 
-Search for `review` and hover over **Review a merge request** to read it before inserting it.
+Search for `review` and hover over **Review a merge request** to read it before inserting it. Move the pointer into the preview to scroll or select text.
 
-<img src="https://raw.githubusercontent.com/jrmcpeek/opencode-prompt-shelf/main/docs/screenshots/desktop-preview.png" width="636" alt="Desktop search results for review with the merge request prompt previewed above two matching titles.">
+<img src="https://raw.githubusercontent.com/jrmcpeek/opencode-prompt-shelf/main/docs/screenshots/desktop-preview.png" width="597" alt="Desktop search results for review with the merge request prompt previewed above two matching titles.">
 
-Choose **+ New prompt** or **Edit** beside a title. Enter a title and text, then choose **Save prompt**. Closing the shelf preserves unfinished edits in that window until you save, cancel or reload the plugin.
+Choose **+ New prompt** or **Edit** beside a title. Enter a title and text, then choose **Save prompt**. New prompts appear first. Closing the shelf preserves unfinished edits in that window until you save, cancel or reload the plugin.
 
-<img src="https://raw.githubusercontent.com/jrmcpeek/opencode-prompt-shelf/main/docs/screenshots/desktop-editor.png" width="636" alt="Editing the saved Implement an issue prompt with instructions to trace the affected code, make the change and test it.">
+<img src="https://raw.githubusercontent.com/jrmcpeek/opencode-prompt-shelf/main/docs/screenshots/desktop-editor.png" width="596" alt="Editing the saved Implement an issue prompt with instructions to follow repository instructions, preserve unrelated changes and add regression coverage.">
 
 - **Reorder** — Drag a title to the blue line or focus it and press **Alt+Left** or **Alt+Right**. Changes save automatically. When filtering, hidden prompts keep their positions.
 - **Delete** — Choose **Edit → Delete → Confirm delete**. **Keep prompt** returns to the editor.
@@ -76,7 +76,9 @@ In preview, use the arrow keys or **Page Up** and **Page Down** to scroll. **F2*
 
 ## Storage and privacy
 
-Both clients share one **plaintext** file across projects. Avoid saving credentials or other secrets. Reopen the shelf to see changes from the other client.
+Desktop and the TUI share one **plaintext** file across projects on the same machine. Desktop uses its own local server even in an SSH tab. A TUI running on the remote host uses a separate library. Avoid saving credentials or other secrets. Reopen the shelf to see changes from the other client.
+
+The server plugin registers read and write methods with OpenCode. Clients with access to that server’s plugin RPC can read and replace its library. Only enable the server plugin on a server you trust and whose users may share the library. Turning off the Desktop UI alone leaves the server methods enabled.
 
 | Configuration | Library file |
 | --- | --- |
@@ -96,28 +98,20 @@ Back up `library.json` to preserve your prompts and their order. To uninstall, r
 
 ### Compatibility
 
-The [Desktop GUI API](https://opencode.ai/docs/build/plugins/gui/) is experimental. OpenCode 2.5.1 exposes no SDK composer on Home or in a new draft, so Prompt Shelf uses the visible chat editor there. It skips shell mode, disabled editors and ambiguous targets. Subagent sessions have no composer button. Changes to Desktop markup or the TUI’s focused editor traits can affect shortcuts and insertion.
+The [Desktop GUI API](https://opencode.ai/docs/build/plugins/gui/) is experimental. OpenCode 2.6.1 provides a session pill but only a below-composer slot for new drafts. Prompt Shelf estimates the draft editor’s height to align the button above it. Attachments, changes to font metrics, and new host layouts can affect positioning. Use **F6** if the button is obscured.
 
 ## Development
 
 ### Install from a checkout
 
-Use Node.js 26.4 or newer for the OpenTUI test renderer. From the repository root, run
-
-```sh
-npm ci
-npm test
-```
-
-This builds both clients, checks the package and runs the tests. CI runs the same commands on Windows and Linux.
-
-Follow the [manual installation instructions](#install), replacing the npm package name with the absolute path to the checkout. Point to the repository root and use forward slashes on Windows, for example `C:/path/to/opencode-prompt-shelf`. Keep the checkout in place and restart OpenCode after changing the configuration.
+Use Node.js 26.4 or newer for the OpenTUI test renderer. Run `npm ci` and `npm test` from the repository root, then point your `plugins` entry in `~/.config/opencode/opencode.jsonc` to the absolute path of the checkout (using forward slashes on Windows, for example `C:/path/to/opencode-prompt-shelf`) and restart OpenCode. Editing `gui/init.js` can trigger a fresh capability approval on Desktop.
 
 ### Build and package
 
-- `npm run dev` watches the Desktop bundle. Use `npm run build` to rebuild both clients.
-- `npm run check:package` packs into a temporary directory and verifies both OpenCode exports and the exact file list. The check removes its temporary archive.
-- `npm pack` builds both clients through `prepack` and writes a local tarball. Only the compiled plugins, shared library code, README, license and package metadata belong in the archive.
+- `npm run build` compiles the server and TUI and type-checks the native Desktop JavaScript.
+- `npm run dev` watches the server and TUI source. Desktop reads `gui/init.js` directly.
+- `npm test` builds, verifies the packed file list and manifest metadata, and runs the tests. CI runs the same checks on Windows and Linux.
+- `npm pack` builds and writes a local tarball for installation testing.
 
 ## License
 

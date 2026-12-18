@@ -1,0 +1,10 @@
+#:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
+id = "opencode-prompt-shelf"
+name = "Prompt Shelf"
+version = "0.4.0"
+contract = "1.15"
+description = "Insert a reusable prompt into the current draft without sending it."
+license = "MIT"
+authors = ["Jamie McPeek"]
+homepage = "https://github.com/jrmcpeek/opencode-prompt-shelf"
+capabilities = ["server-write"]
