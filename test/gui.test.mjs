@@ -1,15 +1,80 @@
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
+import { stripTypeScriptTypes } from "node:module"
+import { dirname, resolve } from "node:path"
 import test from "node:test"
+import { fileURLToPath } from "node:url"
 import { runInNewContext } from "node:vm"
+
+const guiDir = fileURLToPath(new URL("../gui", import.meta.url))
+
+function esmToCjs(source) {
+  const exported = []
+  let code = stripTypeScriptTypes(source)
+  code = code.replace(
+    /^import\s+\{([\s\S]*?)\}\s+from\s+["']([^"']+)["'];?/gm,
+    (_, names, spec) => {
+      const bindings = names
+        .split(",")
+        .map(s => s.trim())
+        .filter(Boolean)
+        .map(s => s.replace(/\s+as\s+/, ": "))
+        .join(", ")
+      return `const { ${bindings} } = require(${JSON.stringify(spec)});`
+    },
+  )
+  code = code.replace(
+    /^import\s+([A-Za-z_$][\w$]*)\s+from\s+["']([^"']+)["'];?/gm,
+    (_, name, spec) => `const ${name} = require(${JSON.stringify(spec)});`,
+  )
+  code = code.replace(/^export\s+default\s+/gm, "module.exports = ")
+  code = code.replace(
+    /^export\s+(async\s+function|function|const|let|var)\s+([A-Za-z_$][\w$]*)/gm,
+    (_, decl, name) => {
+      exported.push(name)
+      return `${decl} ${name}`
+    },
+  )
+  if (exported.length) {
+    code += "\n" + exported.map(name => `exports.${name} = ${name};`).join("\n")
+  }
+  return code
+}
+
+function loadGuiModule(filename, hostModules, globals = {}) {
+  const cache = new Map()
+  function load(filepath) {
+    if (cache.has(filepath)) return cache.get(filepath).exports
+    const source = readFileSync(filepath, "utf8")
+    const outputText = esmToCjs(source)
+    const mod = { exports: {} }
+    cache.set(filepath, mod)
+    const dir = dirname(filepath)
+    runInNewContext(outputText, {
+      ...globals,
+      module: mod,
+      exports: mod.exports,
+      require(id) {
+        if (id in hostModules) return hostModules[id]
+        if (id.startsWith(".")) {
+          const base = resolve(dir, id)
+          for (const candidate of [base, base + ".ts", base + ".js"]) {
+            if (existsSync(candidate)) return load(candidate)
+          }
+        }
+        throw new Error("Unexpected module: " + id)
+      },
+    }, { filename: filepath })
+    return mod.exports
+  }
+  return load(resolve(guiDir, filename))
+}
 
 function nodes(root) {
   return [root, ...(root.children ?? []).flatMap(nodes)]
 }
 
 function desktop(initial = { revision: 0, prompts: [] }) {
-  const source = readFileSync(new URL("../gui/init.js", import.meta.url), "utf8")
-  const module = {}
   const ui = {
     text: (text, props) => ({ kind: "text", ...props, text }),
     icon: (name, props) => ({ kind: "icon", ...props, name }),
@@ -22,7 +87,7 @@ function desktop(initial = { revision: 0, prompts: [] }) {
     "@opencode/plugin": { defineWindow: setup => setup },
     "@opencode/ui": ui,
   }
-  const app = { active: true, tab: "first", text: "Prefix ", focused: false, modal: false, delays: [] }
+  const app = { active: true, tab: "first", text: "Prefix ", focused: false, revealed: 0, modal: false, delays: [] }
   const signal = () => {
     const listeners = []
     return {
@@ -36,9 +101,7 @@ function desktop(initial = { revision: 0, prompts: [] }) {
   app.setVisible = shown => visibility.emit(shown)
   app.setWindowFocus = hasFocus => windowFocus.emit(hasFocus)
   app.setConnected = up => connected.emit(up)
-  runInNewContext(source, {
-    module,
-    require: id => modules[id],
+  const loaded = loadGuiModule("init.ts", modules, {
     setTimeout: (fn, ms) => {
       app.delays.push(ms)
       if (app.timer) return app.timer(fn, ms)
@@ -46,6 +109,7 @@ function desktop(initial = { revision: 0, prompts: [] }) {
       return 0
     },
   })
+  const setup = loaded.default ?? loaded
   app.library = initial
   app.commands = new Map()
   const services = {
@@ -71,6 +135,7 @@ function desktop(initial = { revision: 0, prompts: [] }) {
       Text: () => app.text,
       InsertText: text => { app.text += text },
       Focus: () => { app.focused = true },
+      RevealCaret: () => { app.revealed++ },
     },
     Tabs: { List: () => [{ active: true, id: app.tab, sessionId: app.sessionId }] },
     Dialog: { AnyOpen: () => app.modal },
@@ -80,7 +145,7 @@ function desktop(initial = { revision: 0, prompts: [] }) {
       Close: () => { app.open = undefined },
     },
   }
-  module.exports({
+  setup({
     id: "opencode-prompt-shelf",
     CreateEditor() {
       let text = ""
@@ -112,6 +177,7 @@ function desktop(initial = { revision: 0, prompts: [] }) {
     AddComposerPill: spec => { app.pill = spec },
     AddPopover: spec => { app.picker = spec },
     AddSlot: spec => { app.slot = spec },
+    AddMenuItem: spec => { app.menu = spec },
     FocusChanged: windowFocus,
   })
   const cache = new Map()
@@ -174,30 +240,35 @@ test("clean shelf, two-column grid, literal preview and narrow layout", async ()
   assert.equal(app.all("row").filter(n => n.cols === 1).length, 3)
 })
 
-test("F6, the session pill and the draft button open above the composer", async () => {
-  for (const trigger of ["command", "pill", "slot"]) {
+test("F8, the session/draft composer pill and composer.add menu open above the composer", async () => {
+  for (const trigger of ["command", "pill", "menu"]) {
     const app = desktop()
-    assert.equal(app.command.bind, "f6")
+    assert.equal(app.command.bind, "f8")
     assert.equal(app.command.editable, true)
     assert.equal(app.pill.show().label, "Prompt Shelf")
     assert.equal(app.pill.show().icon, "bullet-list")
-    assert.equal(app.slot.at, "new-session.composer.after")
-    if (trigger === "slot") {
-      const pill = nodes(app.slot.render()).find(n => n.label === "Prompt Shelf")
-      assert.equal(pill.children[0].kind, "icon")
-      assert.equal(pill.children[0].name, app.pill.show().icon)
-      await pill.onPress()
+    assert.equal(app.slot, undefined)
+    assert.equal(app.menu.menu, "composer.add")
+    assert.equal(app.menu.title, "Prompt Shelf")
+    assert.equal(app.menu.enabled(), true)
+    if (trigger === "menu") {
+      await app.menu.run()
     } else {
       app.sessionId = "ses_1"
       await app[trigger].run()
     }
     assert.equal(app.open.side, "top")
-    assert.equal(app.open.anchorKey, trigger === "slot" ? "composer" : "plugin-pill-ses_1-opencode-prompt-shelf.shelf")
+    assert.equal(app.open.gap, trigger === "menu" ? 44 : 6)
+    assert.equal(
+      app.open.anchorKey,
+      trigger === "menu" ? "composer" : "plugin-pill-ses_1-opencode-prompt-shelf.shelf",
+    )
     assert.equal(app.focus, app.find("Search titles and text…").editor)
     await app.add("Review", "Review changes.\nCheck tests.")
     await app.find("Review").onPress()
     assert.equal(app.text, "Prefix Review changes.\nCheck tests.")
     assert.equal(app.focused, true)
+    assert.equal(app.revealed, 1)
     assert.equal(app.open, undefined)
   }
 })
@@ -777,4 +848,20 @@ test("transient local server wake failures retry without wiping the shelf and re
   await app.setConnected(true)
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(app.labels(), ["Review"])
+})
+
+test("pure GUI helper modules handle filtering, reordering, scroll metrics and transient RPC failures", () => {
+  const filter = loadGuiModule("filter.ts", {})
+  const scroll = loadGuiModule("scroll.ts", {})
+  const rpc = loadGuiModule("rpc.ts", {})
+  assert.equal(filter.filterPrompts([{ id: "a", label: "Review", text: "Check" }], "check").length, 1)
+  // Spread to normalize the object prototype across vm.runInNewContext realms.
+  assert.deepEqual({ ...filter.dropDestination([{ id: "a" }, { id: "b" }], "a", 2) }, { from: 0, to: 1 })
+  assert.equal(scroll.thumbMetrics(100, 0, 0), null)
+  assert.equal(scroll.sameThumb({ h: 20, top: 4 }, { h: 20, top: 4 }), true)
+  assert.equal(scroll.sameThumb({ h: 20, top: 4 }, { h: 20, top: 8 }), false)
+  assert.equal(scroll.scrollFraction({ y: 50 }, 100), 0.5)
+  assert.equal(rpc.transientFailure("load", { status: 503 }), true)
+  assert.equal(rpc.transientFailure("save", { status: 400, json: { type: "rpc.unavailable" } }), true)
+  assert.equal(rpc.transientFailure("save", { status: 409 }), false)
 })

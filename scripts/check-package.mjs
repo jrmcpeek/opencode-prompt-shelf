@@ -29,7 +29,9 @@ try {
   }, "OpenCode needs all three plugin entry points")
 
   const expected = [
-    "LICENSE", "README.md", "package.json", "dist/library.js", "gui/init.js",
+    "LICENSE", "README.md", "package.json", "dist/library.js",
+    "gui/init.ts", "gui/types.ts", "gui/scroll.ts", "gui/filter.ts",
+    "gui/rpc.ts", "gui/editor.ts", "gui/browser.ts",
     ...Object.values(manifest.exports).map(path => path.slice(2)),
   ]
   assert.deepEqual(pkg.files.map(file => file.path).sort(), expected.sort(),
