@@ -43,10 +43,15 @@ function terminal(host = {}) {
     },
   })
 
-  assert.equal(command.bind, "f6")
+  assert.equal(command.bind, "f8")
+  assert.deepEqual(command.slash, { name: "prompt", arguments: true })
   return { field, messages, async run(...answers) {
     replies.push(...answers)
     await command.run()
+    assert.equal(replies.length, 0, messages.join(", "))
+  }, async slash(input, ...answers) {
+    replies.push(...answers)
+    await command.run(input)
     assert.equal(replies.length, 0, messages.join(", "))
   } }
 }
@@ -205,4 +210,37 @@ test("the server RPC and TUI storage share revisions and reject stale or invalid
   await assert.rejects(rpc.save({ ...saved, prompts: [item, item] }))
   saveLibrary({ revision: saved.revision, prompts: [] })
   assert.deepEqual(await rpc.load(), { revision: 2, prompts: [] })
+})
+
+test("TUI /prompt slash command inserts direct matches, filters ambiguous matches and reports misses", async t => {
+  desktop(t).load([
+    { id: "a", label: "Review PR", text: "Review PR changes" },
+    { id: "b", label: "Review local", text: "Review local diff" },
+    { id: "c", label: "Release notes", text: "Draft release notes" },
+  ])
+  const cli = terminal()
+  await cli.slash("release")
+  assert.equal(cli.field.plainText, "Prefix Draft release notes")
+
+  cli.field.plainText = "Prefix "
+  await cli.slash("review pr")
+  assert.equal(cli.field.plainText, "Prefix Review PR changes")
+
+  cli.field.plainText = "Prefix "
+  await cli.slash("missing")
+  assert.equal(cli.field.plainText, "Prefix ")
+  assert.match(cli.messages.pop(), /No saved prompt matched/)
+
+  await cli.slash("review", ({ options }) => {
+    const inserts = options.filter(o => o.value.startsWith("insert:"))
+    assert.deepEqual(inserts.map(o => o.title), ["Review PR", "Review local"])
+    return "insert:b"
+  })
+  assert.equal(cli.field.plainText, "Prefix Review local diff")
+
+  cli.field.plainText = "Prefix "
+  cli.field.hasSelection = () => true
+  await cli.slash("release")
+  assert.equal(cli.field.plainText, "Prefix ")
+  assert.match(cli.messages.pop(), /cursor/)
 })

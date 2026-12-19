@@ -112,7 +112,7 @@ function preview(ctx: Context, prompt: Template) {
   })
 }
 
-async function open(ctx: Context, recovery: Recovery) {
+async function open(ctx: Context, recovery: Recovery, query?: string) {
   const editor = chat(ctx)
   if (!editor) {
     ctx.ui.toast.show({ message: "Focus the chat prompt to open Prompt Shelf." })
@@ -120,7 +120,30 @@ async function open(ctx: Context, recovery: Recovery) {
   }
   const initial = editor.plainText
   const state = readLibrary()
-  const options = state.prompts.map(p => ({ title: p.label, value: p.id }))
+  const filter = query?.trim()
+  let listed = state.prompts
+  if (filter) {
+    const needle = filter.toLowerCase()
+    const exact = state.prompts.find(p => p.label.toLowerCase() === needle)
+    const matched = state.prompts.filter(
+      p => p.label.toLowerCase().includes(needle) || p.text.toLowerCase().includes(needle),
+    )
+    const direct = exact ?? (matched.length === 1 ? matched[0] : undefined)
+    if (direct) {
+      if (editor.hasSelection?.()) {
+        ctx.ui.toast.show({ message: "Place the cursor where you want to insert the prompt." })
+        return
+      }
+      editor.insertText(direct.text)
+      return
+    }
+    if (!matched.length) {
+      ctx.ui.toast.show({ message: "No saved prompt matched “" + filter + "”." })
+      return
+    }
+    listed = matched
+  }
+  const options = listed.map(p => ({ title: p.label, value: p.id }))
   let choice: string | undefined
   let current: string | undefined
   while (true) {
@@ -194,10 +217,11 @@ export default {
         title: "Prompt Shelf",
         group: "Prompt",
         palette: true,
-        bind: "f6",
-        async run() {
+        bind: "f8",
+        slash: { name: "prompt", arguments: true },
+        async run(input) {
           try {
-            await open(ctx, recovery)
+            await open(ctx, recovery, input)
           } catch (error) {
             let message = "Could not access Prompt Shelf. Check the library."
             if (error instanceof Error) {
@@ -205,7 +229,7 @@ export default {
               if (error.message.startsWith("Prompt Shelf changed")) message = error.message
               if ("code" in error && error.code === "EEXIST") message = "Library busy. If this persists, check library.json.tmp."
             }
-            if (recovery.pending) message += " Press F6 to recover your text as a new prompt."
+            if (recovery.pending) message += " Press F8 to recover your text as a new prompt."
             ctx.ui.toast.show({ message, variant: "error" })
           }
         },
