@@ -4,7 +4,7 @@
 [![npm version](https://img.shields.io/npm/v/opencode-prompt-shelf)](https://www.npmjs.com/package/opencode-prompt-shelf)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/jrmcpeek/opencode-prompt-shelf/blob/main/LICENSE)
 
-Save prompts you use often and insert an editable copy into OpenCode Desktop or the terminal UI (TUI). **F8** opens the same local library in either client. Prompt Shelf never sends a message.
+Save prompts you use often and insert an editable copy into OpenCode Desktop, Web, or the terminal UI (TUI). **F8** opens the same library on that server. Prompt Shelf never sends a message.
 
 <img src="https://raw.githubusercontent.com/jrmcpeek/opencode-prompt-shelf/main/docs/screenshots/desktop-shelf.png" width="598" alt="Desktop shelf with eight saved prompts, including reviewing a merge request, explaining a failing build and drafting release notes.">
 
@@ -12,11 +12,11 @@ A new library starts empty. To try it, save this as **Review a merge request**.
 
 > Review the changes at `<URL>`. Focus on regressions and missing tests. For each finding, include the file, the trigger and the consequence.
 
-Next time, press **F8**, type `review` and press **Enter** — or run `/prompt review` in the TUI. Replace `<URL>` in the draft. Add a one-off instruction like “Check the database migration first” and send when ready. The saved prompt stays the same. Markdown and placeholders are inserted literally.
+Next time, press **F8**, type `review` and press **Enter** — or type `@prompt:review` (or `@ps:review`) mid-draft on Desktop/Web, or run `/prompt review` in the TUI. Replace `<URL>` in the draft. Add a one-off instruction like “Check the database migration first” and send when ready. The saved prompt stays the same. Markdown and placeholders are inserted literally.
 
 ## Install
 
-Targets **OpenCode 2.6.4 and later** (for OpenCode 2.6.0–2.6.3, pin `opencode-prompt-shelf@0.4.1`; for OpenCode 2.5.x, pin `opencode-prompt-shelf@0.3.0`). To install from npm for Desktop and the local TUI, run
+Targets **OpenCode 2.7.0 and later** (for OpenCode 2.6.4–2.6.7, pin `opencode-prompt-shelf@0.5.0`; for OpenCode 2.6.0–2.6.3, pin `opencode-prompt-shelf@0.4.1`; for OpenCode 2.5.x, pin `opencode-prompt-shelf@0.3.0`). To install from npm for Desktop, Web, and the TUI, run
 
 ```sh
 opencode plugin add opencode-prompt-shelf@latest
@@ -30,25 +30,25 @@ Alternatively, add the package name to the existing `plugins` array in `~/.confi
 }
 ```
 
-For a TUI-only installation, use `~/.config/opencode/cli.json` instead. Use `@latest` for automatic updates or `opencode-prompt-shelf@0.5.0` to pin this release.
+For a TUI-only installation, use `~/.config/opencode/cli.json` instead. Use `@latest` for automatic updates or `opencode-prompt-shelf@0.6.0` to pin this release.
 
-Restart OpenCode and approve Prompt Shelf when prompted on Desktop (`server-rpc` allows Desktop to call the local library service). Focus a chat draft and press **F8**. Choose **+ New prompt** to save your first prompt. You can add, edit and delete prompts without rebuilding.
+Restart OpenCode and approve Prompt Shelf when prompted on Desktop or Web (`server-rpc` allows the UI to call the Prompt Shelf library service). Focus a chat draft and press **F8**. Choose **+ New prompt** to save your first prompt. You can add, edit and delete prompts without rebuilding.
 
 ## Using Prompt Shelf
 
-| Action | Desktop | TUI |
+| Action | Desktop / Web | TUI |
 | --- | --- | --- |
 | Open the shelf | F8, click Prompt Shelf, or composer `+` menu | F8 or `/prompt` |
-| Quick insert | Choose **Prompt Shelf ·** in the command palette | `/prompt <query>` |
+| Quick insert | Type `@prompt:<query>` or `@ps:<query>` inline, or choose **Prompt Shelf ·** in the command palette | `/prompt <query>` |
 | Search | Type part of the title or body | Type part of the title (or body with `/prompt`) |
 | Choose a prompt | Down to the first match, then Tab through controls | Up and Down |
 | Preview | Hover over a title or focus it and press F2 | F2 on a highlighted title |
 | Insert a copy | Enter in search for the first match, or click a title | Enter in the picker or preview |
 | Leave preview | Escape or move the pointer outside the shelf | F2 returns to the list, Escape closes the shelf |
 
-### Desktop
+### Desktop and Web
 
-Click **Prompt Shelf** above the composer in a new or existing chat, or choose **Prompt Shelf** from the composer **+** menu. You can also run **Open Prompt Shelf** from the command palette or change F8 in **Settings → Shortcuts**. To insert directly, choose **Prompt Shelf ·** followed by a prompt title in the command palette. The host inserts at the last cursor position, scrolls the caret into view, or appends when no cursor is available.
+Click **Prompt Shelf** above the composer in a new or existing chat, or choose **Prompt Shelf** from the composer **+** menu. You can also type `@prompt:` or `@ps:` (for example `@ps:review`) anywhere in a draft to filter and insert a saved prompt inline, run **Open Prompt Shelf** from the command palette, or change F8 in **Settings → Shortcuts**. To insert directly from the palette, choose **Prompt Shelf ·** followed by a prompt title. The host inserts at the last cursor position, scrolls the caret into view, or appends when no cursor is available.
 
 Search for `review` and hover over **Review a merge request** to read it before inserting it. Move the pointer into the preview to scroll or select text.
 
@@ -77,7 +77,7 @@ In preview, use the arrow keys or **Page Up** and **Page Down** to scroll. **F2*
 
 ## Storage and privacy
 
-Desktop and the TUI share one **plaintext** file across projects on the same machine. Desktop uses its own local server even in an SSH tab. A TUI running on the remote host uses a separate library. Avoid saving credentials or other secrets. Reopen the shelf to see changes from the other client.
+Desktop, Web, and the TUI share one **plaintext** file across projects on the server where Prompt Shelf is installed. When installed on a remote SSH host or `opencode serve` instance (OpenCode 2.7.0+), Desktop and Web load Prompt Shelf from that server and share the remote host’s library with a TUI running there. A local-only Desktop install continues to use your local library even in SSH tabs. Avoid saving credentials or other secrets. Refocus the window or reopen the shelf to pick up changes from another client.
 
 The server plugin registers read and write methods with OpenCode. Clients with access to that server’s plugin RPC can read and replace its library. Only enable the server plugin on a server you trust and whose users may share the library. Turning off the Desktop UI alone leaves the server methods enabled.
 
@@ -91,15 +91,15 @@ Back up `library.json` to preserve your prompts and their order. To uninstall, r
 
 ## Troubleshooting
 
-**F8 does nothing.** Focus a writable chat draft. On Desktop, check **Settings → Extensions → Plugins**. If you upgraded from a Desktop-only build, restart the background service with `opencode service restart` and reopen the TUI. This briefly disconnects other clients.
+**F8 does nothing.** Focus a writable chat draft. On Desktop or Web, check **Settings → Extensions → Plugins** for the active server (remote servers require Prompt Shelf to be installed on that server and approved once). If you upgraded from a Desktop-only build, restart the background service with `opencode service restart` and reopen the TUI. This briefly disconnects other clients.
 
-**The two libraries look different.** Check that both clients run on the same machine and use the same config directory. The library is local to each device.
+**The two libraries look different.** Check that both clients connect to the same server and use the same config directory. Each machine has its own library.
 
 **A save fails.** If another client changed the library, copy your edits before reopening the prompt. If saves keep failing after an interruption, close all OpenCode clients, back up the entire `prompt-shelf` directory and inspect both `library.json` and `library.json.tmp`. Move the temporary file aside only after confirming no writer is running. The last successful save remains in `library.json`. If it is missing or damaged, recover a valid copy before restarting.
 
 ### Compatibility
 
-The [Desktop GUI API](https://opencode.ai/docs/build/plugins/gui/) is experimental (contract `1.22` in OpenCode 2.6.4). Prompt Shelf uses **F8** by default to avoid conflicting with OpenCode 2.6.4’s built-in **F6** landmark navigation.
+The [Desktop GUI API](https://opencode.ai/docs/build/plugins/gui/) is experimental (contract `1.23` in OpenCode 2.7.0). Prompt Shelf uses **F8** by default to avoid conflicting with OpenCode’s built-in **F6** landmark navigation.
 
 ## Development
 

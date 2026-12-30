@@ -112,6 +112,7 @@ function desktop(initial = { revision: 0, prompts: [] }) {
   const setup = loaded.default ?? loaded
   app.library = initial
   app.commands = new Map()
+  app.mentions = []
   const services = {
     App: { VisibilityChanged: visibility },
     Toast: { Error: text => { app.error = text } },
@@ -119,8 +120,8 @@ function desktop(initial = { revision: 0, prompts: [] }) {
       Connected: connected,
       async RpcAsync(id, method, input, options) {
         assert.equal(id, "opencode-prompt-shelf")
-        assert.equal(options.server, "local")
-        if (app.request) return app.request(method, input)
+        if (app.request) return app.request(method, input, options)
+        assert.equal(options?.server, "local")
         if (method === "save") {
           if (input.revision !== app.library.revision) return { ok: false }
           const revision = input.revision + 1
@@ -178,6 +179,7 @@ function desktop(initial = { revision: 0, prompts: [] }) {
     AddPopover: spec => { app.picker = spec },
     AddSlot: spec => { app.slot = spec },
     AddMenuItem: spec => { app.menu = spec },
+    AddMentionProvider: spec => { app.mentions.push(spec) },
     FocusChanged: windowFocus,
   })
   const cache = new Map()
@@ -831,13 +833,15 @@ test("transient local server wake failures retry without wiping the shelf and re
   await app.pill.run()
   app.request = () => ({ ok: false, status: 503, error: "HTTP 503" })
   await app.pill.run()
-  app.find("Could not load the local library. Check that the Prompt Shelf server plugin is running.")
+  app.find("Could not load the prompt library. Check that the Prompt Shelf server plugin is running.")
   assert.equal(app.all("button").length, 1)
+  assert.equal(app.commands.has("insert-p1"), false)
 
   app.request = undefined
   await app.setVisible(true)
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(app.labels(), ["Review"])
+  assert.equal(app.commands.has("insert-p1"), true)
 
   // Also verify server.Connected recovery when an open shelf hit an outage.
   app.request = () => ({ ok: false, status: 0, error: "connection refused" })
@@ -850,17 +854,106 @@ test("transient local server wake failures retry without wiping the shelf and re
   assert.deepEqual(app.labels(), ["Review"])
 })
 
+test("mention providers filter prompts by @prompt: and @ps: prefixes and return literal text", async () => {
+  const app = desktop({
+    revision: 1,
+    prompts: [
+      { id: "p1", label: "Review a merge request", text: "Review <URL>.\nFocus on regressions." },
+      { id: "p2", label: "Release notes", text: "Summarize\n\nchanges   since the last tag." },
+    ],
+  })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(app.mentions.map(m => ({ id: m.id, prefix: m.prefix, label: m.label, icon: m.icon })), [
+    { id: "prompts", prefix: "prompt:", label: "Prompt Shelf", icon: "bullet-list" },
+    { id: "prompts-short", prefix: "ps:", label: "Prompt Shelf", icon: "bullet-list" },
+  ])
+  for (const provider of app.mentions) {
+    assert.deepEqual(
+      provider.query("review", {}).map(item => ({ ...item })),
+      [{
+        id: "p1",
+        label: "Review a merge request",
+        description: "Review <URL>. Focus on regressions.",
+        text: "Review <URL>.\nFocus on regressions.",
+      }],
+    )
+    assert.equal(provider.query("", {}).length, 2)
+    assert.deepEqual(provider.query("nomatch", {}), [])
+  }
+
+  // External TUI / cross-window updates sync into @ps:, @prompt:, and palette commands on focus/wake
+  // without opening the shelf, unless an unfinished edit is active.
+  app.library = {
+    revision: 2,
+    prompts: [
+      { id: "p3", label: "Added in TUI", text: "Fresh from terminal" },
+      { id: "p1", label: "Review a merge request", text: "Updated review body" },
+    ],
+  }
+  await app.setWindowFocus(true)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(app.mentions[1].query("tui", {}).map(i => i.text), ["Fresh from terminal"])
+  assert.deepEqual(app.mentions[0].query("review", {}).map(i => i.text), ["Updated review body"])
+  assert.ok(app.commands.has("insert-p3"))
+  assert.ok(!app.commands.has("insert-p2"))
+
+  // While editing (even with the popover closed), focus wake does not clobber editor state.
+  await app.command.run()
+  app.find("+ New prompt").onPress()
+  app.find("Title").editor.SetText("Draft title")
+  app.open = undefined
+  let wakeLoads = 0
+  app.request = () => { wakeLoads++; return { ok: true, json: { output: app.library } } }
+  await app.setWindowFocus(true)
+  await app.setVisible(true)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(wakeLoads, 0)
+})
+
+test("remote GUI plugin falls back from local target to origin server without retrying local", async () => {
+  const app = desktop({ revision: 1, prompts: [{ id: "r1", label: "Remote", text: "From SSH host" }] })
+  await new Promise(resolve => setImmediate(resolve))
+  const seen = []
+  app.request = (method, input, options) => {
+    seen.push({ method, server: options?.server })
+    if (options?.server === "local") {
+      return { ok: false, status: 0, error: 'Remote plugin cannot target server "local"' }
+    }
+    return { ok: true, json: { output: structuredClone(app.library) } }
+  }
+  await app.command.run()
+  assert.deepEqual(app.labels(), ["Remote"])
+  assert.deepEqual(seen, [
+    { method: "load", server: "local" },
+    { method: "load", server: undefined },
+  ])
+  // Subsequent requests skip `{ server: "local" }` directly.
+  await app.find("Remote").onPress()
+  assert.equal(app.text, "Prefix From SSH host")
+  assert.deepEqual(seen, [
+    { method: "load", server: "local" },
+    { method: "load", server: undefined },
+    { method: "load", server: undefined },
+  ])
+})
+
 test("pure GUI helper modules handle filtering, reordering, scroll metrics and transient RPC failures", () => {
   const filter = loadGuiModule("filter.ts", {})
   const scroll = loadGuiModule("scroll.ts", {})
   const rpc = loadGuiModule("rpc.ts", {})
   assert.equal(filter.filterPrompts([{ id: "a", label: "Review", text: "Check" }], "check").length, 1)
+  assert.equal(filter.mentionSnippet("  Line 1\n\tLine 2  "), "Line 1 Line 2")
+  assert.equal(filter.mentionSnippet("a".repeat(80), 10), "aaaaaaaaa…")
+  assert.equal(filter.mentionSnippet("🚀".repeat(12), 10), "🚀".repeat(9) + "…")
   // Spread to normalize the object prototype across vm.runInNewContext realms.
   assert.deepEqual({ ...filter.dropDestination([{ id: "a" }, { id: "b" }], "a", 2) }, { from: 0, to: 1 })
   assert.equal(scroll.thumbMetrics(100, 0, 0), null)
   assert.equal(scroll.sameThumb({ h: 20, top: 4 }, { h: 20, top: 4 }), true)
   assert.equal(scroll.sameThumb({ h: 20, top: 4 }, { h: 20, top: 8 }), false)
   assert.equal(scroll.scrollFraction({ y: 50 }, 100), 0.5)
+  assert.equal(rpc.isLocalScopeRejected({ ok: false, status: 0, error: 'Remote plugin cannot target server "local"' }), true)
+  assert.equal(rpc.isLocalScopeRejected({ ok: false, status: 0, error: "This app has no local server" }), true)
+  assert.equal(rpc.isLocalScopeRejected({ ok: false, status: 0, error: 'Server "local" is not connected' }), false)
   assert.equal(rpc.transientFailure("load", { status: 503 }), true)
   assert.equal(rpc.transientFailure("save", { status: 400, json: { type: "rpc.unavailable" } }), true)
   assert.equal(rpc.transientFailure("save", { status: 409 }), false)

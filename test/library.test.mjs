@@ -1,9 +1,9 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import test from "node:test"
-import { loadDesktop, readLibrary, saveLibrary } from "../dist/library.js"
+import { readLibrary, saveLibrary } from "../dist/library.js"
 import { TextareaRenderable } from "@opentui/core"
 import { createTestRenderer } from "@opentui/core/testing"
 import tui from "../dist/tui.js"
@@ -17,7 +17,14 @@ function desktop(t) {
     else process.env.OPENCODE_CONFIG_DIR = previous
     rmSync(dir, { recursive: true, force: true })
   })
-  return { load: loadDesktop, save: saveLibrary, file: join(dir, "prompt-shelf", "library.json") }
+  return {
+    load(seed = []) {
+      const current = readLibrary()
+      return seed.length && !current.revision ? saveLibrary({ revision: 0, prompts: seed }) : current
+    },
+    save: saveLibrary,
+    file: join(dir, "prompt-shelf", "library.json"),
+  }
 }
 
 function terminal(host = {}) {
@@ -78,13 +85,19 @@ test("clean install and shared Desktop / TUI create, insert, edit, reorder and d
   assert.equal(app.load([]).prompts.length, 1)
 })
 
-test("migration preserves both libraries and never resurrects deletions", t => {
+test("existing library files retain disk format compatibility across upgrades and downgrades", t => {
   const app = desktop(t)
-  saveLibrary({ revision: 0, prompts: [{ ...item, id: "two" }] })
-  const state = app.load([item])
-  assert.deepEqual(Array.from(state.prompts, p => p.label), ["Review", "Review (TUI 1)"])
-  app.save({ revision: state.revision, prompts: [] })
-  assert.equal(app.load([item]).prompts.length, 0)
+  mkdirSync(dirname(app.file), { recursive: true })
+  writeFileSync(app.file, JSON.stringify({ revision: 3, imported: true, prompts: [item] }, null, 2) + "\n")
+  const loaded = readLibrary()
+  assert.equal(loaded.revision, 3)
+  assert.equal(loaded.imported, true)
+  assert.deepEqual(loaded.prompts, [item])
+  app.save({ revision: 3, prompts: [] })
+  const raw = JSON.parse(readFileSync(app.file, "utf8"))
+  assert.equal(raw.revision, 4)
+  assert.equal(raw.imported, true)
+  assert.deepEqual(raw.prompts, [])
 })
 
 test("stale, interrupted and malformed writes leave existing data intact", t => {
@@ -203,8 +216,9 @@ test("the server RPC and TUI storage share revisions and reject stale or invalid
   } } })
   const empty = await rpc.load()
   assert.deepEqual(empty, { revision: 0, prompts: [] })
-  const saved = await rpc.save({ ...empty, prompts: [{ ...item, id: "" }] })
+  const saved = await rpc.save({ ...empty, prompts: [{ ...item, id: "", label: "  Review  " }] })
   assert.ok(saved.prompts[0].id)
+  assert.equal(saved.prompts[0].label, "Review")
   assert.deepEqual(readLibrary().prompts, saved.prompts)
   await assert.rejects(rpc.save(empty))
   await assert.rejects(rpc.save({ ...saved, prompts: [item, item] }))
