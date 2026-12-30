@@ -2,8 +2,8 @@ import plugin from "@opencode/plugin"
 import ui from "@opencode/ui"
 import { renderBrowser, renderPreviewSlot } from "./browser"
 import { renderEditor } from "./editor"
-import { dropDestination, filterPrompts, reorderVisible } from "./filter"
-import { callLibraryRpc, type RpcMethod } from "./rpc"
+import { dropDestination, filterPrompts, mentionItems, reorderVisible } from "./filter"
+import { callLibraryRpc, type RpcMethod, type RpcScope } from "./rpc"
 import type {
   DropState,
   EditingPrompt,
@@ -29,8 +29,10 @@ export default plugin.defineWindow(ctx => {
   const activeTab = () => tabs.List().find(tab => tab.active)
   const commands = new Map<string, { label: string; handle: Contribution }>()
   const indicators = new Map<string, PreviewIndicator>()
+  const rpcScope: RpcScope = { local: true }
 
   let picking = false
+  let loaded = false
   let prompts: Prompt[] = []
   let revision = 0
   let busy = ""
@@ -107,8 +109,9 @@ export default plugin.defineWindow(ctx => {
   }
 
   async function request(method: RpcMethod, input: Record<string, unknown>): Promise<void> {
-    const snapshot = await callLibraryRpc(server, ctx.id, method, input)
-    if (revision !== snapshot.revision || !prompts.length) {
+    const snapshot = await callLibraryRpc(server, ctx.id, method, input, rpcScope)
+    if (revision !== snapshot.revision || !loaded) {
+      loaded = true
       revision = snapshot.revision
       if (indicators.size) {
         const next = new Map(snapshot.prompts.map(p => [p.id, p]))
@@ -132,10 +135,12 @@ export default plugin.defineWindow(ctx => {
     error = ""
     loading = request("load", {})
       .catch(() => {
+        loaded = false
         prompts = []
+        syncCommands()
         indicators.clear()
         hovered = undefined
-        error = "Could not load the local library. Check that the Prompt Shelf server plugin is running."
+        error = "Could not load the prompt library. Check that the Prompt Shelf server plugin is running."
       })
       .finally(() => {
         loading = undefined
@@ -472,15 +477,24 @@ export default plugin.defineWindow(ctx => {
     run: open,
   })
 
-  function recoverOnWake(active: boolean): void {
-    if (active && !editing && (error || !prompts.length || popover.IsOpen("picker"))) refresh()
+  const queryMentions = (text: string): MentionItem[] => mentionItems(prompts, text)
+  for (const [id, prefix] of [["prompts", "prompt:"], ["prompts-short", "ps:"]] as const) {
+    ctx.AddMentionProvider({
+      id,
+      label: "Prompt Shelf",
+      icon: "bullet-list",
+      prefix,
+      query: queryMentions,
+    })
   }
-  app.VisibilityChanged.Connect(recoverOnWake)
-  ctx.FocusChanged.Connect(visible => {
-    if (visible && !editing && error) refresh()
-  })
-  server.Connected.Connect(recoverOnWake)
 
-  // Populate the command palette before the shelf is opened for the first time.
+  function refreshOnWake(active: boolean): void {
+    if (active && !editing) refresh()
+  }
+  app.VisibilityChanged.Connect(refreshOnWake)
+  ctx.FocusChanged.Connect(refreshOnWake)
+  server.Connected.Connect(refreshOnWake)
+
+  // Populate mentions and the command palette before the shelf is opened.
   refresh()
 })

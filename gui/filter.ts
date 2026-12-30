@@ -8,6 +8,24 @@ export function filterPrompts(prompts: readonly Prompt[], rawQuery: string): Pro
   )
 }
 
+export function mentionSnippet(text: string, maxLength = 72): string {
+  const collapsed = text.replace(/\s+/g, " ").trim()
+  const chars = Array.from(collapsed)
+  if (chars.length <= maxLength) return collapsed
+  return chars.slice(0, maxLength - 1).join("").trimEnd() + "…"
+}
+
+export function mentionItems(prompts: readonly Prompt[], rawQuery: string): MentionItem[] {
+  return filterPrompts(prompts, rawQuery)
+    .slice(0, 32)
+    .map(prompt => ({
+      id: prompt.id,
+      label: prompt.label,
+      description: mentionSnippet(prompt.text),
+      text: prompt.text,
+    }))
+}
+
 export function dropDestination(
   visible: readonly Prompt[],
   sourceId: string,

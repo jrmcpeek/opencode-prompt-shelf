@@ -43,7 +43,7 @@ export default {
         const { revision, prompts } = input as Snapshot
         const saved = saveLibrary({
           revision,
-          prompts: prompts.map(({ id, label, text }) => ({ id: id || randomUUID(), label, text })),
+          prompts: prompts.map(({ id, label, text }) => ({ id: id || randomUUID(), label: label.trim(), text })),
         })
         return { revision: saved.revision, prompts: saved.prompts }
       },

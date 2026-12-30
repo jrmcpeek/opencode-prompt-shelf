@@ -65,7 +65,9 @@ function commit(change: (current: FileState) => FileState): FileState {
     renameSync(stage, join(directory, "library.json"))
     return next
   } catch (error) {
-    unlinkSync(stage)
+    try {
+      unlinkSync(stage)
+    } catch {}
     throw error
   }
 }
@@ -74,26 +76,5 @@ export function saveLibrary({ revision, prompts }: Snapshot): Snapshot {
   return commit(current => {
     if (revision !== current.revision) throw new Error("Prompt Shelf changed. Reopen it and try again.")
     return { ...current, prompts }
-  })
-}
-
-export function loadDesktop(legacy: readonly Template[]): Snapshot {
-  const state = readLibrary()
-  if (!legacy.length || state.imported) return state
-  validate(legacy)
-  return commit(current => {
-    if (current.imported) return current
-    // A TUI may already have created prompts before Desktop first starts.
-    const prompts = [...legacy]
-    for (const item of current.prompts) {
-      let label = item.label
-      let n = 1
-      while (prompts.some(p => p.label.toLowerCase() === label.toLowerCase())) {
-        label = item.label + " (TUI " + n++ + ")"
-      }
-      if (prompts.some(p => p.id === item.id)) throw new Error("Duplicate prompt ID during import")
-      prompts.push({ ...item, label })
-    }
-    return { ...current, prompts, imported: true }
   })
 }

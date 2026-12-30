@@ -1,7 +1,7 @@
 {
   "name": "opencode-prompt-shelf",
-  "version": "0.5.0",
-  "description": "Save, search, preview and insert reusable prompts into editable drafts in OpenCode Desktop and TUI.",
+  "version": "0.6.0",
+  "description": "Save, search, preview and insert reusable prompts into editable drafts in OpenCode Desktop, Web and TUI.",
   "license": "MIT",
   "author": "Jamie McPeek",
   "repository": {
@@ -49,7 +49,7 @@
     "test": "npm run check:package && node --test"
   },
   "devDependencies": {
-    "@opencode/plugin": "2.6.4",
+    "@opencode/plugin": "2.7.0",
     "@opentui/core": "0.9.19",
     "@types/node": "26.6.12",
     "typescript": "7.1.2"

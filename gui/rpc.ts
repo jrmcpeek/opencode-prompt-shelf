@@ -12,6 +12,15 @@ function wait(ms: number): Promise<void> {
     : Promise.resolve()
 }
 
+export interface RpcScope {
+  local: boolean
+}
+
+export function isLocalScopeRejected(response: ServerResponse<any> | undefined): boolean {
+  if (!response || response.ok || response.status !== 0 || typeof response.error !== "string") return false
+  return /remote plugin cannot target|no local server/i.test(response.error)
+}
+
 export function transientFailure(method: RpcMethod, response: ServerResponse<any> | undefined): boolean {
   if (!response) return method === "load"
   const { status } = response
@@ -27,18 +36,27 @@ export function transientFailure(method: RpcMethod, response: ServerResponse<any
   )
 }
 
-// Target this machine even while the active tab is connected over SSH.
+// Local installs target this machine even while viewing an SSH tab; remote/Web
+// installs are scoped to their origin server by OpenCode 2.6.6+ and fall back
+// to omitting `{ server: "local" }` on the first scope rejection.
 // Retry transient wake/reconnect failures because RpcAsync has no host backoff.
 export async function callLibraryRpc(
   server: ServerService,
   pluginId: string,
   method: RpcMethod,
   input: Record<string, unknown>,
+  scope: RpcScope = { local: true },
 ): Promise<Snapshot> {
   let response: ServerResponse<{ output?: Snapshot; type?: string }> | undefined
   for (let attempt = 0; ; attempt++) {
     try {
-      response = await server.RpcAsync(pluginId, method, input, { server: "local" })
+      response = scope.local
+        ? await server.RpcAsync(pluginId, method, input, { server: "local" })
+        : await server.RpcAsync(pluginId, method, input)
+      if (scope.local && isLocalScopeRejected(response)) {
+        scope.local = false
+        response = await server.RpcAsync(pluginId, method, input)
+      }
     } catch (err) {
       if (method !== "load" || attempt >= RETRY_DELAYS.length) throw err
       await wait(RETRY_DELAYS[attempt])
